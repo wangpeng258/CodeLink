@@ -45,6 +45,7 @@ type Config struct {
 	Hotkey           bool               `json:"global_hotkey"`
 	LongToast        bool               `json:"long_toast"`
 	CheckUpdates     bool               `json:"check_updates"`
+	AutoInstall      bool               `json:"auto_install_updates"`
 	Rules            verification.Rules `json:"rules"`
 }
 
@@ -130,6 +131,9 @@ func Load(dir string) (Config, error) {
 		return c, c.Save(dir)
 	}
 	if err == nil {
+		if c.AutoInstall {
+			c.CheckUpdates = true
+		}
 		err = c.Validate()
 	}
 	if err != nil {

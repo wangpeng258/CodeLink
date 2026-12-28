@@ -9,7 +9,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"math"
 	"os"
 )
 
@@ -22,39 +21,34 @@ func must(err error) {
 }
 func put(b *bytes.Buffer, v any) { must(binary.Write(b, order, v)) }
 
-// Draw two linked loops in a rounded tile at each target resolution.
-func icon(size int) []byte {
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			var red, green, blue, alpha int
-			for sy := range 4 {
-				for sx := range 4 {
-					u := (float64(x)+(float64(sx)+.5)/4)*64/float64(size) - 32
-					v := (float64(y)+(float64(sy)+.5)/4)*64/float64(size) - 32
-					if math.Hypot(max(math.Abs(u)-17, 0), max(math.Abs(v)-17, 0)) > 14 {
-						continue
-					}
-					r, g, b := 0, 112, 104
-					a, t := (u-v)/math.Sqrt2, (u+v)/math.Sqrt2
-					d := math.Hypot(max(math.Abs(math.Abs(a)-12)-5, 0), t)
-					if (math.Abs(d-9) < 2.8 && (math.Abs(a) > 6 || math.Abs(t) > 5)) || math.Hypot(max(math.Abs(a)-8, 0), t) < 2.7 {
-						r, g, b = 236, 255, 250
-					}
-					red += r
-					green += g
-					blue += b
-					alpha++
+// Render each ICO resolution directly from the supplied PNG. Accumulate
+// premultiplied samples, keeping the rounded transparent edges antialiased.
+func icon(src image.Image, size int) []byte {
+	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
+	bounds := src.Bounds()
+	for y := range size {
+		for x := range size {
+			var r, g, b, a, count uint64
+			for sy := y * bounds.Dy() / size; sy < (y+1)*bounds.Dy()/size; sy++ {
+				for sx := x * bounds.Dx() / size; sx < (x+1)*bounds.Dx()/size; sx++ {
+					cr, cg, cb, ca := src.At(bounds.Min.X+sx, bounds.Min.Y+sy).RGBA()
+					r += uint64(cr)
+					g += uint64(cg)
+					b += uint64(cb)
+					a += uint64(ca)
+					count++
 				}
 			}
-			if alpha != 0 {
-				img.SetNRGBA(x, y, color.NRGBA{uint8(red / alpha), uint8(green / alpha), uint8(blue / alpha), uint8(alpha * 255 / 16)})
+			if a == 0 {
+				continue
 			}
+			channel := func(v uint64) uint8 { return uint8((v*255 + a/2) / a) }
+			dst.SetNRGBA(x, y, color.NRGBA{R: channel(r), G: channel(g), B: channel(b), A: uint8((a/count + 128) / 257)})
 		}
 	}
-	var b bytes.Buffer
-	must(png.Encode(&b, img))
-	return b.Bytes()
+	var buf bytes.Buffer
+	must(png.Encode(&buf, dst))
+	return buf.Bytes()
 }
 
 type resource struct {
@@ -65,6 +59,13 @@ type resource struct {
 func main() {
 	manifest, err := os.ReadFile("resources/manifest.xml")
 	must(err)
+	logo, err := os.ReadFile("resources/logo.png")
+	must(err)
+	src, err := png.Decode(bytes.NewReader(logo))
+	must(err)
+	if src.Bounds().Dx() != src.Bounds().Dy() || src.Bounds().Dx() < 256 {
+		panic("expected a square PNG of at least 256 px")
+	}
 	sizes := []int{16, 24, 32, 48, 64, 128, 256}
 	var pictures [][]byte
 	var ico, group bytes.Buffer
@@ -73,7 +74,7 @@ func main() {
 	}
 	offset := 6 + 16*len(sizes)
 	for i, size := range sizes {
-		data := icon(size)
+		data := icon(src, size)
 		pictures = append(pictures, data)
 		for _, b := range []*bytes.Buffer{&ico, &group} {
 			put(b, []byte{byte(size), byte(size), 0, 0})

@@ -45,16 +45,19 @@ func Write(path string, value any) error {
 }
 
 func Read(path string, dst any) error {
+	return ReadLimit(path, dst, 4<<20)
+}
+func ReadLimit(path string, dst any, limit int64) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 4<<20+1))
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return err
 	}
-	if len(b) > 4<<20 || bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+	if int64(len(b)) > limit || bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
 		return errors.New("invalid document")
 	}
 	return json.Unmarshal(b, dst)

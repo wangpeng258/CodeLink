@@ -6,6 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $original = @($env:GOOS, $env:GOARCH, $env:CGO_ENABLED)
+$testEnv = @($env:CODELINK_TEST_EXE, $env:CODELINK_TEST_ARCH)
 function Invoke-CodeLinkGo {
     & go @args
     if ($LASTEXITCODE -ne 0) { throw "Go failed with exit code $LASTEXITCODE" }
@@ -37,9 +38,16 @@ try {
             [BitConverter]::ToUInt32($bytes, $pe + 152) -eq 0) {
             throw "Invalid machine, subsystem or resources for $file"
         }
+        if ($Verify -and $IsWindows) {
+            $env:CODELINK_TEST_EXE = (Resolve-Path $file).Path
+            $env:CODELINK_TEST_ARCH = $target
+            $env:GOARCH = $null
+            Invoke-CodeLinkGo test -count=1 -run '^TestAssembledUpdate$' ./internal/app
+        }
         Get-FileHash -Algorithm SHA256 -LiteralPath $file
     }
 } finally {
     $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $original
+    $env:CODELINK_TEST_EXE, $env:CODELINK_TEST_ARCH = $testEnv
     Pop-Location
 }

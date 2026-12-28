@@ -9,6 +9,7 @@ const (
 	nav = iota
 	button
 	primary
+	inverse
 	danger
 	choice
 	toggle
@@ -61,13 +62,18 @@ const (
 	idExit
 	idOpen
 	idStatus
+	idBody
+	idProject
+	idInstall
+	idAutoInstall
 	idLang = 300
 )
 const (
-	normal    = 0x80
-	numeric   = 0x2080
-	password  = 0xA0
-	multiline = 0x1044 | wsVScroll
+	normal       = 0x80
+	numeric      = 0x2080
+	password     = 0xA0
+	multiline    = 0x1044 | wsVScroll
+	readOnlyBody = 0x844 | wsVScroll
 )
 
 type control struct {
@@ -106,11 +112,15 @@ func (a *window) add(id, kind int, caption string, x, y, w, h, style int) *contr
 			setWindowTheme.Call(hwnd, uintptr(unsafe.Pointer(wide("DarkMode_Explorer"))), 0)
 		}
 		if kind == field {
-			send(hwnd, emSetLimitText, 8192, 0)
+			if style == readOnlyBody {
+				send(hwnd, emSetLimitText, 256<<10, 0)
+			} else {
+				send(hwnd, emSetLimitText, 8192, 0)
+			}
 		}
 	}
 	c := a.controls[id]
-	if kind != field && c.caption != caption {
+	if (kind != field || style == readOnlyBody) && c.caption != caption {
 		c.caption = caption
 		setText(c.hwnd, caption)
 	}
@@ -208,7 +218,10 @@ func (a *window) change(page int) {
 		destroyWindow.Call(c.hwnd)
 	}
 	a.controls = map[int]*control{}
+	a.entries = nil
+	a.rows = nil
 	a.page = page
+	a.dirty = false
 	a.lang = a.cfg.Language
 	a.layoutBusy = false
 	a.layout()

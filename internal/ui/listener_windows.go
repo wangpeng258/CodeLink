@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wangpeng258/CodeLink/internal/app"
 	"github.com/wangpeng258/CodeLink/internal/clipboard"
 	"github.com/wangpeng258/CodeLink/internal/history"
 	"github.com/wangpeng258/CodeLink/internal/notify"
@@ -20,11 +19,10 @@ const (
 )
 
 type delivery struct {
-	generation                 int
-	index                      int
-	event                      ntfy.Event
-	updateDone, manual, failed bool
-	version                    string
+	generation int
+	index      int
+	event      ntfy.Event
+	update     *updateResult
 }
 
 func (a *window) queue(ctx context.Context, d delivery) {
@@ -65,8 +63,11 @@ func (a *window) drain() {
 	for range 12 {
 		select {
 		case d := <-a.inbox:
-			if d.updateDone {
-				a.showUpdate(d)
+			if d.update != nil {
+				a.showUpdate(*d.update)
+				if a.ctx.Err() != nil {
+					return
+				}
 				continue
 			}
 			if d.generation != a.generation || d.index >= len(a.states) {
@@ -77,7 +78,9 @@ func (a *window) drain() {
 				src := a.cfg.Sources()[d.index]
 				v, ok := a.receiver.Accept(src.Base+"/"+src.Topic, e.ID, e.Body, a.cfg.DuplicateSeconds, time.Now())
 				if ok {
-					a.receive(history.New(v.Sender, v.Code))
+					entry := history.New(v.Sender, v.Code)
+					entry.Body = v.Body
+					a.receive(entry, v.Repeated)
 				}
 			} else {
 				a.states[d.index] = e.State
@@ -102,21 +105,31 @@ func (a *window) alert(title, body string) {
 	a.log.Record(storage.ToastFailed)
 	a.balloon(title, body)
 }
-func (a *window) receive(e history.Entry) {
+func (a *window) receive(e history.Entry, repeated bool) {
+	deliver := e.Code != "" && !repeated
 	note := ""
-	if a.cfg.AutoCopy {
+	if deliver && a.cfg.AutoCopy {
 		e.Copied = a.copyCode(e.Code)
 		note = "\n" + a.t["copied"]
 		if !e.Copied {
 			note = "\n" + a.t["copy_failed"]
 		}
 	}
-	a.latest = e
+	if deliver {
+		a.latest = e
+		// The latest-code card and hotkey need no copy of the full SMS.
+		a.latest.Body = ""
+	}
 	if err := a.history.Add(e); err != nil {
 		a.log.Record(storage.SaveFailed)
 		a.feedbackFor("storage_error", true)
 	}
-	a.alert(a.t["received"]+" · "+a.sender(e.Sender), e.Code+"     "+e.At.Format("15:04:05")+note)
+	if a.page == pageHome {
+		send(a.hw(idList), lbSetSel, ^uintptr(0), 0)
+	}
+	if deliver {
+		a.alert(a.t["received"]+" · "+a.sender(e.Sender), e.Code+"     "+e.At.Format("15:04:05")+note)
+	}
 	a.layout()
 }
 func (a *window) copyCode(code string) bool {
@@ -154,38 +167,6 @@ func (a *window) copyRow() {
 		a.copyEntry(a.entries[i])
 	}
 }
-func (a *window) scheduleUpdates() {
-	killTimer.Call(a.hwnd, timerUpdate)
-	if a.cfg.CheckUpdates {
-		a.checkUpdate(true)
-		setTimer.Call(a.hwnd, timerUpdate, 86400000, 0)
-	}
-}
-func (a *window) checkUpdate(auto bool) {
-	if a.checking {
-		return
-	}
-	a.checking = true
-	a.updateText = a.t["checking"]
-	a.layout()
-	a.workers.Go(func() {
-		v, err := app.Check(a.ctx)
-		a.queue(a.ctx, delivery{updateDone: true, manual: !auto, failed: err != nil, version: v})
-	})
-}
-func (a *window) showUpdate(d delivery) {
-	a.checking = false
-	a.updateText = a.t["current"]
-	if d.failed {
-		a.updateText = a.t["update_error"]
-	} else if d.version != "" {
-		a.updateText = a.t["new_version"] + "  " + d.version
-		if !d.manual && a.cfg.CheckUpdates {
-			a.alert("CodeLink", a.updateText)
-		}
-	}
-	a.layout()
-}
 func (a *window) timer(id uintptr) {
 	if id != timerUpdate {
 		killTimer.Call(a.hwnd, id)
@@ -194,6 +175,7 @@ func (a *window) timer(id uintptr) {
 	case timerClear:
 		clipboard.Clear(a.hwnd, a.clipSeq)
 		a.clipSeq = 0
+		a.autoRestart()
 	case timerFeedback:
 		a.feedback = ""
 		a.layout()

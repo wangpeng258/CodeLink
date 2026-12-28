@@ -10,9 +10,9 @@ type palette struct{ bg, side, surface, text, muted, line, accent, onAccent, tin
 func rgb(v uintptr) uintptr { return (v&255)<<16 | v&0xff00 | v>>16 }
 func colors(dark bool) palette {
 	if dark {
-		return palette{0x171d23, 0x11171c, 0x202930, 0xf1f6f7, 0xaebec5, 0x425159, 0x67ded1, 0x093630, 0x173e3a, 0xff9b94, 0x329f90}
+		return palette{0x0e1727, 0x121f34, 0x192941, 0xf3f7ff, 0xb2c2da, 0x435a7b, 0x82c2ff, 0x062044, 0x1c3964, 0xffa39b, 0x60a5ef}
 	}
-	return palette{0xf5f8fa, 0xebf1f3, 0xffffff, 0x142832, 0x485f6b, 0xc4d2d8, 0x006d64, 0xffffff, 0xd5f0ec, 0xb42c2c, 0x005349}
+	return palette{0xf5f8ff, 0xffffff, 0xffffff, 0x102443, 0x49607f, 0xc8d6ea, 0x0058d0, 0xffffff, 0xe3efff, 0xb42c2c, 0x00459f}
 }
 
 const (
@@ -137,8 +137,14 @@ func (a *window) drawSurface(dc uintptr, client rect) {
 	for _, b := range a.blocks {
 		a.rounded(dc, b.area, b.fill, b.border, b.radius)
 	}
+	if a.page == pageHome {
+		a.banner(dc, a.area(left, 80, a.width-left-30, 154))
+	}
 	if a.icon != 0 {
-		drawIconEx.Call(dc, n(a.px(18)), n(a.px(23)), a.icon, n(a.px(30)), n(a.px(30)), 0, 0, 3)
+		drawIconEx.Call(dc, n(a.px(16)), n(a.px(18)), a.icon, n(a.px(40)), n(a.px(40)), 0, 0, 3)
+		if a.page == pageAbout {
+			drawIconEx.Call(dc, n(a.px(left+18)), n(a.px(98)), a.brandIcon, n(a.px(82)), n(a.px(82)), 0, 0, 3)
+		}
 	}
 	for _, l := range a.labels {
 		a.text(dc, l.area, l.text, l.font, l.color, l.align)
@@ -153,6 +159,33 @@ func (a *window) drawSurface(dc uintptr, client rect) {
 			a.rounded(dc, c.area, a.p.surface, line, 7)
 		}
 	}
+}
+
+// Match the cyan-to-blue direction of the supplied mark. Win32's TRIVERTEX
+// carries 16-bit color channels and one consecutive pair forms a gradient.
+type vertex struct {
+	x, y           int32
+	r, g, b, alpha uint16
+}
+
+func (a *window) banner(dc uintptr, r rect) {
+	colors := [2]vertex{{r.L, r.T, 0x0800, 0x7100, 0xda00, 0}, {r.R, r.B, 0, 0x4900, 0xc900, 0}}
+	if a.cfg.Dark {
+		colors[0].g = 0x5800
+		colors[0].b = 0xbc00
+		colors[1].g = 0x3400
+		colors[1].b = 0x9100
+	}
+	corners := n(a.px(32))
+	region, _, _ := roundRegion.Call(uintptr(r.L), uintptr(r.T), uintptr(r.R), uintptr(r.B), corners, corners)
+	saved, _, _ := saveDC.Call(dc)
+	if r.L >= 0 {
+		selectRegion.Call(dc, region)
+	}
+	pair := [2]uint32{0, 1}
+	gradient.Call(dc, uintptr(unsafe.Pointer(&colors[0])), 2, uintptr(unsafe.Pointer(&pair)), 1, 0)
+	restoreDC.Call(dc, saved)
+	deleteObject.Call(region)
 }
 func (a *window) drawItem(d *drawItem) {
 	if d.Kind == 1 {
@@ -202,6 +235,12 @@ func (a *window) drawItem(d *drawItem) {
 			line = bg
 			fg = a.p.onAccent
 			font = strongFont
+		case inverse:
+			// Continue the banner through the corners of the owner-drawn button.
+			offX := c.area.L - int32(a.px(left))
+			offY := c.area.T - int32(a.px(80))
+			a.banner(dc, rect{-offX, -offY, int32(a.px(a.width-left-30)) - offX, int32(a.px(154)) - offY})
+			bg, line, fg, font = 0xffffff, 0xffffff, 0x004fc6, strongFont
 		case danger:
 			fg = a.p.alert
 		case toggle:
@@ -256,7 +295,7 @@ func (a *window) drawItem(d *drawItem) {
 		}
 		a.text(dc, r, c.caption, font, fg, align)
 	}
-	if d.State&0x10 != 0 {
+	if d.State&0x10 != 0 && c.kind != nav {
 		f := d.Area
 		f.L += 3
 		f.T += 3

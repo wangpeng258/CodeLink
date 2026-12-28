@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -20,7 +21,7 @@ var glyphs = []string{"\ue80f", "\ue81c", "\ue701", "\ue71c", "\ue713", "\ue946"
 func (a *window) sidebar() {
 	p := a.p
 	a.panel(0, 0, side, a.height, p.side, p.side, 0)
-	a.note(57, 18, 116, 39, "CodeLink", brandFont, p.text, dtLeft)
+	a.note(64, 18, 111, 39, "CodeLink", brandFont, p.text, dtLeft)
 	for i, name := range pages {
 		c := a.add(pageHome+i, nav, a.t[name], 12, 86+i*48, side-24, 42, 0)
 		c.selected = a.page == pageHome+i
@@ -36,7 +37,11 @@ func (a *window) sidebar() {
 		if a.page == pageSources && a.sourceIndex >= 0 {
 			start += 116
 		}
-		a.note(start, a.height-60, min(268, a.width-start-332), 32, a.feedback, smallFont, a.feedbackColor, dtLeft)
+		y := a.height - 60
+		if a.page == pageHome {
+			y = a.height - 39
+		}
+		a.note(start, y, min(268, a.width-start-332), 32, a.feedback, smallFont, a.feedbackColor, dtLeft)
 	}
 }
 func (a *window) formButtons() {
@@ -55,8 +60,8 @@ func (a *window) home() {
 		a.btn(idPause, button, pause, a.width-278, 24, 114)
 		a.btn(idReconnect, button, "reconnect", a.width-154, 24, 124)
 	}
-	a.panel(x, 84, width, 208, p.surface, p.line, 12)
-	a.note(x+22, 101, width-44, 24, a.t["latest"], strongFont, p.muted, dtLeft)
+	const white = 0xffffff
+	a.note(x+23, 94, width-46, 23, a.t["latest"], strongFont, white, dtLeft)
 	code, desc := "—  —  —  —", a.t["waiting"]
 	if a.cfg.Topic == "" {
 		desc = a.t["start_hint"]
@@ -68,21 +73,48 @@ func (a *window) home() {
 			desc += "    ·    " + a.t["copied"]
 		}
 	}
-	a.note(x+20, 137, width-40, 69, code, codeFont, p.accent, dtCenter)
-	a.note(x+22, 229, width-200, 38, desc, bodyFont, p.muted, dtLeft)
-	a.btn(idCopy, primary, "copy", a.width-196, 229, 142)
+	a.note(x+20, 120, width-200, 67, code, codeFont, white, dtLeft)
+	a.note(x+23, 191, width-46, 26, desc, bodyFont, white, dtLeft)
+	a.add(idCopy, inverse, a.t["copy"], x+width-166, 133, 142, 44, 0)
 	enableWindow.Call(a.hw(idCopy), flag(a.latest.Code != ""))
-	a.note(x, 310, width-170, 38, a.t["recent"], strongFont, p.text, dtLeft)
-	a.btn(pageHistory+300, button, "all", a.width-146, 310, 116)
+	a.note(x, 249, width-170, 38, a.t["recent"], strongFont, p.text, dtLeft)
+	a.btn(pageHistory+300, button, "all", a.width-146, 249, 116)
 	selected := a.reloadEntries("")
-	if len(a.entries) > 4 {
-		a.entries = a.entries[:4]
+	if len(a.entries) > 3 {
+		a.entries = a.entries[:3]
+	}
+	if selected < 0 || selected >= len(a.entries) {
+		selected = 0
 	}
 	empty := "empty"
 	if a.cfg.Limit == 0 {
 		empty = "disabled"
 	}
-	a.table(x, 360, width, min(a.height-424, 160), a.historyRows(false), empty, selected)
+	a.table(x, 299, width, 121, a.historyRows(false), empty, selected)
+	a.messageDetail(432, a.height-502, selected)
+}
+
+// The detail is a read-only native multiline edit, so long messages can be
+// scrolled and the user can select text without triggering a clipboard write.
+func (a *window) messageDetail(y, h, index int) {
+	w := a.width - left - 30
+	a.note(left, y, w, 23, a.t["original"], strongFont, a.p.text, dtLeft)
+	a.add(idBody, field, a.originalText(index), left, y+29, w, max(56, h), readOnlyBody)
+}
+func (a *window) originalText(index int) string {
+	text := a.t["empty"]
+	if a.cfg.Limit == 0 {
+		text = a.t["disabled"]
+	} else if a.page == pageHistory && a.value(idSearch) != "" {
+		text = a.t["no_results"]
+	}
+	if index >= 0 && index < len(a.entries) {
+		text = a.entries[index].Body
+		if text == "" {
+			text = a.t["no_body"]
+		}
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n", "\r\n")
 }
 
 // Keep the selected code stable when another message arrives above it.
@@ -116,7 +148,11 @@ func (a *window) historyRows(full bool) []row {
 		if full {
 			format = "2006-01-02  15:04:05"
 		}
-		rows = append(rows, row{{a.sender(e.Sender), 172, bodyFont, p.text, dtLeft}, {e.Code, 104, strongFont, p.accent, dtLeft}, {e.At.Format(format), 0, smallFont, p.muted, dtRight}})
+		code, color, font := e.Code, p.accent, strongFont
+		if code == "" {
+			code, color, font = a.t["no_code"], p.muted, smallFont
+		}
+		rows = append(rows, row{{a.sender(e.Sender), 164, bodyFont, p.text, dtLeft}, {code, 117, font, color, dtLeft}, {e.At.Format(format), 0, smallFont, p.muted, dtRight}})
 	}
 	return rows
 }
@@ -130,11 +166,12 @@ func (a *window) historyPage() {
 	} else if a.value(idSearch) == "" {
 		empty = "empty"
 	}
-	a.table(left, 159, w, a.height-277, a.historyRows(true), empty, selected)
+	a.table(left, 159, w, a.height-411, a.historyRows(true), empty, selected)
+	a.messageDetail(a.height-239, 90, selected)
 	a.note(left, a.height-110, w, 26, a.t["plain"], smallFont, a.p.muted, dtLeft)
 	a.btn(idClear, danger, "clear", a.width-325, a.height-64, 134)
 	a.btn(idCopyRow, primary, "copy_selected", a.width-179, a.height-64, 149)
-	enableWindow.Call(a.hw(idCopyRow), flag(len(a.entries) > 0))
+	enableWindow.Call(a.hw(idCopyRow), flag(selected >= 0 && selected < len(a.entries) && a.entries[selected].Code != ""))
 }
 func (a *window) sourcesPage() {
 	x, w := left, a.width-left-30
@@ -202,28 +239,43 @@ func (a *window) optionsPage() {
 		v := []bool{c.AutoStart, c.AutoCopy, c.Dark, c.Hotkey, c.LongToast, c.CheckUpdates}[i]
 		a.check(idStartup+i, k, v, x+i%2*(w/2+8), 269+i/2*41, w/2-8)
 	}
-	a.note(x, 401, w, 22, a.t["language"], smallFont, a.p.muted, dtLeft)
+	a.check(idAutoInstall, "auto_install", c.AutoInstall, x, 392, w)
+	a.note(x, 437, w, 22, a.t["language"], smallFont, a.p.muted, dtLeft)
 	for i, k := range i18n.Languages {
-		a.add(idLang+i, choice, i18n.Names[i], x+i*(col+16), 430, col, 38, 0).selected = a.lang == k
+		a.add(idLang+i, choice, i18n.Names[i], x+i*(col+16), 463, col, 38, 0).selected = a.lang == k
 	}
 	a.formButtons()
 }
 func (a *window) aboutPage() {
 	x, w := left, a.width-left-30
 	p := a.p
-	a.panel(x, 87, w, 156, p.surface, p.line, 12)
-	a.note(x+24, 104, w-48, 42, "CodeLink   "+app.Version, titleFont, p.accent, dtLeft)
-	a.note(x+24, 156, w-48, 30, a.t["tagline"], bodyFont, p.text, dtLeft)
-	a.note(x+24, 192, w-48, 25, "MIT   /   github.com/wangpeng258/CodeLink", smallFont, p.muted, dtLeft)
-	for i, k := range []string{"privacy", "plain", "tray_note", "update_note"} {
-		a.note(x, 270+36*i, w, 28, a.t[k], smallFont, p.muted, dtLeft)
+	a.panel(x, 80, w, 118, p.surface, p.line, 14)
+	a.note(x+118, 95, w-140, 36, "CodeLink   "+app.Version, titleFont, p.text, dtLeft)
+	a.note(x+118, 130, w-137, 26, a.t["tagline"], bodyFont, p.muted, dtLeft)
+	a.note(x+118, 158, w-137, 23, "MIT     /     Windows     /     "+runtime.GOARCH, smallFont, p.muted, dtLeft)
+	a.note(x, 218, w, 26, a.t["updates"], strongFont, p.text, dtLeft)
+	a.note(x, 247, w, 25, a.t["update_note"], smallFont, p.muted, dtLeft)
+	u := a.updates
+	status := a.t[u.key]
+	if u.key == "" {
+		status = a.t["check_hint"]
 	}
-	if a.updateText != "" {
-		a.note(x, 424, w, 32, a.updateText, bodyFont, p.accent, dtLeft)
+	if u.release.Tag != "" {
+		status += "   " + u.release.Tag
 	}
-	a.btn(idCheck, primary, "check", x, 480, 144)
-	a.btn(idRelease, button, "releases", x+158, 480, 154)
-	enableWindow.Call(a.hw(idCheck), flag(!a.checking))
+	color := p.accent
+	if strings.HasSuffix(u.key, "_error") {
+		color = p.alert
+	}
+	a.note(x, 282, w, 28, status, bodyFont, color, dtLeft)
+	a.btn(idCheck, primary, "check", x, 322, 138)
+	a.btn(idInstall, button, "install", x+150, 322, 178)
+	a.btn(idRelease, button, "releases", x+340, 322, 150)
+	enableWindow.Call(a.hw(idCheck), flag(!u.busy && u.ready == nil))
+	enableWindow.Call(a.hw(idInstall), flag(!u.busy && u.release.CanInstall()))
+	a.note(x, 394, w, 28, a.t["feedback"], strongFont, p.text, dtLeft)
+	a.note(x, 427, w, 26, a.t["project_note"], bodyFont, p.muted, dtLeft)
+	a.add(idProject, choice, app.Project, x, 466, min(w, 410), 40, 0).selected = true
 }
 func (a *window) status() (string, uintptr) {
 	if a.cfg.Topic == "" {

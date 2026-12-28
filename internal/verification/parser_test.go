@@ -2,11 +2,28 @@ package verification
 
 import "testing"
 
+func TestSMSOriginal(t *testing.T) {
+	p, _ := (Rules{}).Compile()
+	body := "  【银行】您的验证码是 0026。\n请勿转发。\t"
+	for _, s := range []string{body, `{"type":"sms","content":"  【银行】您的验证码是 0026。\n请勿转发。\t"}`} {
+		got, ok := p.Message(s)
+		if !ok || got.Body != body || got.Code != "0026" || got.Sender != "银行" {
+			t.Fatal("prefix, whitespace or code lost")
+		}
+	}
+	for _, raw := range []string{"  ", `{"type":"mail","content":"含码"}`, `{"type":"sms","content":123}`, `{"type":"sms","content":""}`} {
+		if _, ok := p.Message(raw); ok {
+			t.Error("invalid message accepted")
+		}
+	}
+}
+
 func TestParse(t *testing.T) {
 	p, _ := (Rules{}).Compile()
 	for _, tc := range []struct{ message, code, sender string }{
 		{"您的验证码是 583921，请勿泄露。", "583921", ""},
 		{"Apple 验证码：583921", "583921", ""},
+		{"登录验证码：\n012345\n有效期 10 分钟。", "012345", ""},
 		{"Your verification code is 003921.", "003921", ""},
 		{"登录验证码 829315，有效期 5 分钟。", "829315", ""},
 		{"【银行】尾号 6666，支出 1000.00 元，动态码 1080", "1080", "银行"},

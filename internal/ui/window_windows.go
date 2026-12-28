@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/wangpeng258/CodeLink/internal/app"
@@ -24,35 +25,37 @@ import (
 const className = "CodeLink.WP258.NativeWindow"
 
 type window struct {
-	hwnd, instance, icon                               uintptr
-	taskbar                                            uint32
-	dpi, width, height                                 int
-	page                                               int
-	layoutBusy, tray, toasts, hotkey, paused, checking bool
-	dir, lang, feedback, updateText                    string
-	feedbackColor                                      uintptr
-	t                                                  i18n.Text
-	cfg                                                config.Config
-	log                                                *storage.Logger
-	history                                            *history.Store
-	entries                                            []history.Entry
-	latest                                             history.Entry
-	receiver                                           app.Receiver
-	generation, sourceIndex                            int
-	states                                             []string
-	clipSeq                                            uint32
-	ctx                                                context.Context
-	cancel, stop                                       context.CancelFunc
-	inbox                                              chan delivery
-	workers                                            sync.WaitGroup
-	controls                                           map[int]*control
-	menuText                                           map[int]string
-	labels                                             []label
-	blocks                                             []block
-	rows                                               []row
-	fonts                                              [8]uintptr
-	brushes, pens                                      map[uintptr]uintptr
-	p                                                  palette
+	hwnd, instance, icon                            uintptr
+	brandIcon, smallIcon                            uintptr
+	taskbar                                         uint32
+	dpi, width, height                              int
+	page                                            int
+	layoutBusy, tray, toasts, hotkey, paused, dirty bool
+	dir, lang, feedback                             string
+	updates                                         updateState
+	feedbackColor                                   uintptr
+	t                                               i18n.Text
+	cfg                                             config.Config
+	log                                             *storage.Logger
+	history                                         *history.Store
+	entries                                         []history.Entry
+	latest                                          history.Entry
+	receiver                                        app.Receiver
+	generation, sourceIndex                         int
+	states                                          []string
+	clipSeq                                         uint32
+	ctx                                             context.Context
+	cancel, stop                                    context.CancelFunc
+	inbox                                           chan delivery
+	workers                                         sync.WaitGroup
+	controls                                        map[int]*control
+	menuText                                        map[int]string
+	labels                                          []label
+	blocks                                          []block
+	rows                                            []row
+	fonts                                           [8]uintptr
+	brushes, pens                                   map[uintptr]uintptr
+	p                                               palette
 }
 
 var active *window
@@ -64,8 +67,12 @@ func newWindow(dir string, c config.Config, h *history.Store) *window {
 	if c.Topic != "" {
 		a.sourceIndex = 0
 	}
-	if all := h.Search(""); len(all) > 0 {
-		a.latest = all[0]
+	for _, entry := range h.Search("") {
+		if entry.Code != "" {
+			a.latest = entry
+			a.latest.Body = ""
+			break
+		}
 	}
 	a.receiver.Parser, _ = c.Rules.Compile()
 	return a
@@ -78,6 +85,15 @@ func Run() {
 		setProcessDpiAwarenessContext.Call(n(-4))
 	}
 	mutex, err := windows.CreateMutex(nil, false, wide(`Local\CodeLink.WP258.Single`))
+	if slices.Contains(os.Args, "--after-update") {
+		for attempts := 0; attempts < 150 && errors.Is(err, windows.ERROR_ALREADY_EXISTS); attempts++ {
+			if mutex != 0 {
+				windows.CloseHandle(mutex)
+			}
+			time.Sleep(100 * time.Millisecond)
+			mutex, err = windows.CreateMutex(nil, false, wide(`Local\CodeLink.WP258.Single`))
+		}
+	}
 	if mutex != 0 {
 		defer windows.CloseHandle(mutex)
 	}
@@ -152,12 +168,21 @@ func Run() {
 func (a *window) create() error {
 	active = a
 	a.instance, _, _ = getModuleHandle.Call(0)
-	a.icon, _, _ = loadIcon.Call(a.instance, 1)
+	// Use the matching resource for the tray and the larger About mark.
+	a.icon, _, _ = loadImage.Call(a.instance, 1, 1, 48, 48, 0x8000)
+	a.brandIcon, _, _ = loadImage.Call(a.instance, 1, 1, 128, 128, 0x8000)
+	a.smallIcon, _, _ = loadImage.Call(a.instance, 1, 1, 16, 16, 0x8000)
 	if a.icon == 0 {
 		a.icon, _, _ = loadIcon.Call(0, 32512)
 	}
+	if a.brandIcon == 0 {
+		a.brandIcon = a.icon
+	}
+	if a.smallIcon == 0 {
+		a.smallIcon = a.icon
+	}
 	cursor, _, _ := loadCursor.Call(0, 32512)
-	wc := windowClass{Style: 3, Proc: callback, Instance: a.instance, Icon: a.icon, SmallIcon: a.icon, Cursor: cursor, Name: wide(className)}
+	wc := windowClass{Style: 3, Proc: callback, Instance: a.instance, Icon: a.icon, SmallIcon: a.smallIcon, Cursor: cursor, Name: wide(className)}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	if ok, _, err := registerClassEx.Call(uintptr(unsafe.Pointer(&wc))); ok == 0 && !errors.Is(err, windows.ERROR_CLASS_ALREADY_EXISTS) {
 		return err
@@ -208,6 +233,7 @@ func (a *window) show() {
 func (a *window) hide() {
 	if a.tray {
 		showWindow.Call(a.hwnd, 0)
+		a.autoRestart()
 	} else {
 		destroyWindow.Call(a.hwnd)
 	}
@@ -320,7 +346,9 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 				a.trayClick(l)
 				return 0
 			case wmReveal:
-				a.change(pageHome)
+				if !a.dirty {
+					a.change(pageHome)
+				}
 				a.show()
 				return 0
 			case wmTimer:

@@ -36,6 +36,10 @@ func (a *window) command(id, code int) {
 		a.layout()
 		return
 	}
+	if code == 0x300 && id != idBody {
+		a.dirty = true
+		return
+	}
 	if id == idList {
 		idx := a.selection()
 		if idx < 0 {
@@ -45,6 +49,15 @@ func (a *window) command(id, code int) {
 			a.sourceIndex = idx
 			a.feedback = ""
 			a.change(pageSources)
+		} else if code == 1 && a.page != pageSources && idx < len(a.entries) {
+			c := a.controls[idBody]
+			if c != nil {
+				c.caption = a.originalText(idx)
+				setText(c.hwnd, c.caption)
+			}
+			if a.page == pageHistory {
+				enableWindow.Call(a.hw(idCopyRow), flag(a.entries[idx].Code != ""))
+			}
 		} else if code == 2 && a.page != pageSources {
 			a.copyRow()
 		}
@@ -66,11 +79,21 @@ func (a *window) command(id, code int) {
 		return
 	}
 	if c := a.controls[id]; c != nil && c.kind == toggle {
+		a.dirty = true
 		c.selected = !c.selected
+		if id == idUpdateAuto && !c.selected {
+			a.controls[idAutoInstall].selected = false
+			invalid(a.hw(idAutoInstall))
+		}
+		if id == idAutoInstall && c.selected {
+			a.controls[idUpdateAuto].selected = true
+			invalid(a.hw(idUpdateAuto))
+		}
 		invalid(c.hwnd)
 		return
 	}
 	if id >= idLang && id < idLang+len(i18n.Languages) {
+		a.dirty = true
 		a.lang = i18n.Languages[id-idLang]
 		a.layout()
 		return
@@ -89,6 +112,7 @@ func (a *window) command(id, code int) {
 		if a.ask("clear_confirm") {
 			if err := a.history.Clear(); err != nil {
 				a.warn("storage_error")
+				return
 			}
 			a.latest = history.Entry{}
 			a.layout()
@@ -119,8 +143,22 @@ func (a *window) command(id, code int) {
 		a.save()
 	case idCheck:
 		a.checkUpdate(false)
-	case idRelease:
-		shellExecute.Call(a.hwnd, uintptr(unsafe.Pointer(wide("open"))), uintptr(unsafe.Pointer(wide(app.Releases))), 0, 0, 1)
+	case idInstall:
+		if !a.updates.busy && a.updates.release.CanInstall() && a.ask("install_confirm") {
+			if a.updates.ready != nil {
+				a.installUpdate(true)
+			} else {
+				a.downloadUpdate(true)
+			}
+		}
+	case idRelease, idProject:
+		url := app.Project
+		if id == idRelease {
+			url = app.Releases
+		}
+		if r, _, _ := shellExecute.Call(a.hwnd, uintptr(unsafe.Pointer(wide("open"))), uintptr(unsafe.Pointer(wide(url))), 0, 0, 1); r <= 32 {
+			a.warn("link_error")
+		}
 	}
 }
 func (a *window) save() {
@@ -173,6 +211,7 @@ func (a *window) save() {
 		c.Hotkey = a.checked(idHotkey)
 		c.LongToast = a.checked(idLong)
 		c.CheckUpdates = a.checked(idUpdateAuto)
+		c.AutoInstall = a.checked(idAutoInstall)
 		c.Language = a.lang
 	case pageRules:
 		c.Rules = verification.Rules{Allow: a.value(idAllow), Aliases: a.value(idAliases), Extract: a.value(idExtract), Require: a.value(idRequire), Exclude: a.value(idExclude)}
@@ -245,13 +284,13 @@ func (a *window) commit(c config.Config) bool {
 		}
 		if c.Limit == 0 {
 			a.latest = history.Entry{}
+			a.entries = nil
 		}
 	}
 	a.cfg = c
 	a.receiver.Parser, _ = c.Rules.Compile()
 	if c.Language != old.Language || c.Dark != old.Dark {
 		a.t = i18n.Load(c.Language)
-		a.updateText = ""
 		a.dropTheme()
 		a.newTheme()
 	}
@@ -259,7 +298,7 @@ func (a *window) commit(c config.Config) bool {
 		a.paused = false
 		a.restart()
 	}
-	if c.CheckUpdates != old.CheckUpdates {
+	if c.CheckUpdates != old.CheckUpdates || c.AutoInstall != old.AutoInstall {
 		a.scheduleUpdates()
 	}
 	return true

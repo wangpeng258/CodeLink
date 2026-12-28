@@ -17,15 +17,17 @@ type Receiver struct {
 }
 
 func (r *Receiver) Accept(source, id, body string, window int, now time.Time) (verification.Result, bool) {
-	result, ok := r.Parser.Parse(body)
+	result, ok := r.Parser.Message(body)
 	if !ok {
 		return result, false
 	}
 	if id != "" && seen(&r.ids, source+"\x00"+id, now, 10*time.Minute) {
 		return verification.Result{}, false
 	}
-	if window > 0 && seen(&r.codes, strings.ToLower(result.Sender)+"\x00"+result.Code, now, time.Duration(window)*time.Second) {
-		return verification.Result{}, false
+	// Distinct messages may contain the same code. Suppress extra clipboard
+	// writes and alerts, but don't lose the second message's original text.
+	if result.Code != "" && window > 0 {
+		result.Repeated = seen(&r.codes, strings.ToLower(result.Sender)+"\x00"+result.Code, now, time.Duration(window)*time.Second)
 	}
 	return result, true
 }

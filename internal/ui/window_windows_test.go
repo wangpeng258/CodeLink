@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/wangpeng258/CodeLink/internal/app"
 	"github.com/wangpeng258/CodeLink/internal/clipboard"
 	"github.com/wangpeng258/CodeLink/internal/config"
 	"github.com/wangpeng258/CodeLink/internal/history"
@@ -90,6 +91,14 @@ func TestNativePages(t *testing.T) {
 				}
 			}
 			if p == pageOptions {
+				a.command(idAutoInstall, 0)
+				if !a.checked(idAutoInstall) || !a.checked(idUpdateAuto) {
+					t.Fatal("automatic installation requires updates")
+				}
+				a.command(idUpdateAuto, 0)
+				if a.checked(idAutoInstall) || a.checked(idUpdateAuto) {
+					t.Fatal("disabling update checks must disable installation")
+				}
 				if a.value(idHeartbeat) != "30" || a.value(idLimit) != "50" {
 					t.Fatal("numeric edit initialization")
 				}
@@ -169,6 +178,103 @@ func TestTwoSubscriptionsAndPause(t *testing.T) {
 	}
 }
 
+func TestOriginalMessagesAndSelection(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dir := t.TempDir()
+	h, err := history.Open(dir, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := config.Defaults()
+	c.AutoCopy = false
+	a := newWindow(dir, c, h)
+	if err = a.create(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { destroyWindow.Call(a.hwnd); a.dropTheme(); active = nil }()
+	a.change(pageHome)
+	one := history.New("Test", "0123")
+	one.Body = "【示例】验证码 0123\n请勿泄露"
+	a.receive(one, false)
+	if capture(a.hw(idBody)) != "【示例】验证码 0123\r\n请勿泄露" {
+		t.Fatal("missing full message")
+	}
+	other := history.New("Test", "")
+	other.Body = "收到会员码，请妥善保管。"
+	a.receive(other, false)
+	if a.latest.Code != "0123" || capture(a.hw(idBody)) != other.Body {
+		t.Fatal("non-code SMS changed the current code or was not shown")
+	}
+	a.change(pageHistory)
+	if ok, _, _ := user32.NewProc("IsWindowEnabled").Call(a.hw(idCopyRow)); ok != 0 {
+		t.Fatal("copy enabled for a non-code SMS")
+	}
+	send(a.hw(idList), lbSetSel, 1, 0)
+	a.command(idList, 1)
+	if a.value(idBody) != one.Body {
+		t.Fatal("selection failed")
+	}
+	setText(a.hw(idSearch), "会员")
+	if len(a.entries) != 1 || a.value(idBody) != other.Body {
+		t.Fatal("body search failed")
+	}
+	setText(a.hw(idSearch), "absent")
+	if len(a.entries) != 0 || a.value(idBody) != a.t["no_results"] {
+		t.Fatal("stale body after empty search")
+	}
+	c.Limit = 0
+	if !a.commit(c) {
+		t.Fatal("disable history")
+	}
+	a.change(pageHome)
+	a.receive(one, false)
+	if len(h.Search("")) != 0 || a.value(idBody) != a.t["disabled"] {
+		t.Fatal("history did not stay disabled")
+	}
+}
+
+func TestUpdateDeferralAndCancellation(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dir := t.TempDir()
+	h, err := history.Open(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newWindow(dir, config.Defaults(), h)
+	if err := a.create(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { destroyWindow.Call(a.hwnd); a.dropTheme(); active = nil }()
+	a.change(pageAbout)
+	// Empty placeholder only. No release request or executable installation.
+	pkg := &app.Package{}
+	a.updates.ready = pkg
+	if a.autoRestart() {
+		t.Fatal("automatic installation must be opt-in")
+	}
+	a.cfg.AutoInstall, a.cfg.CheckUpdates, a.dirty = true, true, true
+	if a.autoRestart() {
+		t.Fatal("lost unsaved edits")
+	}
+	a.dirty, a.paused = false, true
+	if a.autoRestart() {
+		t.Fatal("restarted while paused")
+	}
+	a.paused, a.cfg.ClearSeconds, a.clipSeq = false, 30, 1
+	if a.autoRestart() {
+		t.Fatal("restarted before clipboard cleanup")
+	}
+	stale := updateResult{generation: a.updates.generation, download: true, pkg: pkg}
+	a.cfg.AutoInstall, a.cfg.CheckUpdates = false, false
+	a.scheduleUpdates()
+	a.showUpdate(stale)
+	if a.updates.ready != nil || a.updates.busy || a.updates.key != "" {
+		t.Fatal("accepted a stale download after disabling updates")
+	}
+}
+
 // Only disposable GitHub-hosted runners opt in. Never change the developer's clipboard.
 func TestHostedClipboard(t *testing.T) {
 	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("CODELINK_TEST_CLIPBOARD") != "1" {
@@ -197,6 +303,13 @@ func TestHostedClipboard(t *testing.T) {
 	available := user32.NewProc("IsClipboardFormatAvailable")
 	generation := user32.NewProc("GetClipboardSequenceNumber")
 	owner := user32.NewProc("GetClipboardOwner")
+	info := history.New("Example", "")
+	info.Body = "到店请出示会员码。"
+	a.receive(info, false)
+	a.receive(history.New("Example", "0123"), true)
+	if current, _, _ := generation.Call(); uint32(current) != two {
+		t.Fatal("incoming non-code or duplicate SMS modified the clipboard")
+	}
 	clipboard.Clear(a.hwnd, one)
 	if ok, _, _ := available.Call(13); ok == 0 {
 		t.Fatal("stale timer erased new code")

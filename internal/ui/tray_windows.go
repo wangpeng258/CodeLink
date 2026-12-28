@@ -24,7 +24,7 @@ type trayData struct {
 
 func put(dst []uint16, s string) { b, _ := windows.UTF16FromString(s); copy(dst[:len(dst)-1], b) }
 func (a *window) trayInfo() trayData {
-	d := trayData{Wnd: a.hwnd, ID: 1, Flags: 7, Callback: wmTray, Icon: a.icon}
+	d := trayData{Wnd: a.hwnd, ID: 1, Flags: 7, Callback: wmTray, Icon: a.smallIcon}
 	d.Size = uint32(unsafe.Sizeof(d))
 	put(d.Tip[:], "CodeLink")
 	return d
@@ -57,7 +57,9 @@ func (a *window) balloon(title, body string) {
 func (a *window) trayClick(l uintptr) {
 	switch l {
 	case 0x202, 0x203, 0x405:
-		a.change(pageHome)
+		if !a.dirty {
+			a.change(pageHome)
+		}
 		a.show()
 	case 0x205, 0x7b:
 		a.menu()
@@ -107,6 +109,7 @@ func (a *window) menu() {
 		add(idPause, a.t["pause"])
 	}
 	add(idReconnect, a.t["reconnect"])
+	add(idCheck, a.t["check"])
 	divider()
 	for i, l := range i18n.Languages {
 		name := i18n.Names[i]
@@ -134,6 +137,11 @@ func (a *window) menu() {
 		a.show()
 	case id == idPause || id == idReconnect:
 		a.command(id, 0)
+		a.autoRestart()
+	case id == idCheck:
+		a.change(pageAbout)
+		a.show()
+		a.checkUpdate(false)
 	case id >= idLang && id < idLang+len(i18n.Languages):
 		c := a.cfg
 		c.Language = i18n.Languages[id-idLang]

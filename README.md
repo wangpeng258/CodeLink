@@ -1,118 +1,129 @@
+<p align="center"><img src="resources/logo.png" width="96" height="96" alt="码达"></p>
+
 # CodeLink（码达）
 
+**手机验证码，电脑即刻复制。** 在 iPhone 上用快捷指令转发含「码」的整条短信，Windows 客户端负责提取验证码、复制和提醒。选中一条记录就能查看短信原文。
+
+简体中文 · [English](README.en.md) · [下载正式版](https://github.com/wangpeng258/CodeLink/releases) · [构建与发布](#github-actions-构建与发布) · [变更记录](CHANGELOG.md)
+
 [![Windows 构建](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml/badge.svg)](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml)
-[![MIT](https://img.shields.io/badge/license-MIT-006d64)](LICENSE)
 
-**手机验证码，电脑即刻复制。** CodeLink 是一个 Windows 托盘工具。iPhone 快捷指令将选定的短信发送到 ntfy，电脑通过 SSE 订阅消息。识别到验证码后，CodeLink 可以自动复制并显示桌面通知。
+![CodeLink 浅色主界面，验证码与短信均为模拟数据](docs/home.png)
 
-![CodeLink 浅色主界面，使用模拟数据](docs/home.png)
+## 工作原理
 
-## 下载与启动
+1. iOS 的「信息」自动化检测新收到的短信。如果正文包含简体字 **码**，快捷指令就经 HTTPS 把**这一条短信的完整正文**发送到指定的 ntfy Topic。
+2. CodeLink 通过 [ntfy SSE](https://docs.ntfy.sh/subscribe/api/#subscribe-as-sse-stream) 保持长连接，在电脑上完成来源过滤、文本匹配和验证码识别。手机端无需写正则。
+3. 通过过滤的短信进入本机历史。识别到新验证码时，程序默认只把验证码写入剪贴板，并显示 Windows 桌面通知。未识别到验证码的短信仍可查看原文，剪贴板和最新验证码保持不变。
 
-打开 [GitHub Actions](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml)，进入最近一次成功的构建，在页面下方的 **Artifacts** 下载对应的压缩包并解压。下载 Actions 产物需要登录 GitHub，产物保留 30 天。带版本标签的正式构建会出现在 [Releases](https://github.com/wangpeng258/CodeLink/releases)。
+> **先配置私有 Topic，再开启自动化。** 「码」也会匹配会员码、取件码等短信。完整正文会经过所选的 ntfy 服务，服务端能读取内容。请使用有读写权限控制的 HTTPS 服务，给手机发布权限、电脑订阅权限。公开 Topic 存在被旁观或被他人注入消息的风险。电脑端过滤发生在转发之后，若要限制上传范围，请在手机端限制发送人。
 
-| Windows 设备 | 可执行文件 |
+## 快速开始
+
+### 1. 在 Windows 上接收
+
+从 [Releases](https://github.com/wangpeng258/CodeLink/releases) 下载与设备匹配的 EXE。正式版尚未发布时，可登录 GitHub，打开 [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml)，从最近一次成功运行的 **Artifacts** 下载对应压缩包并解压。构建产物保留 30 天。
+
+| 设备 | 选择的文件名后缀 |
 | --- | --- |
-| Intel / AMD 64 位电脑 | `CodeLink-windows-amd64.exe` |
-| ARM64 电脑，例如搭载骁龙处理器的设备 | `CodeLink-windows-arm64.exe` |
+| Intel 或 AMD 64 位电脑 | `windows-amd64.exe` |
+| Windows on ARM 设备 | `windows-arm64.exe` |
 
-1. 将 EXE 放进固定目录，双击运行。无需安装 Go、WebView、数据库或额外 GUI 运行库，无需管理员权限。
-2. 首次启动进入 **订阅管理**。填写与手机端一致的 Topic，按需修改服务地址和 Bearer Token。令牌输入框只填令牌值。
-3. 保存后查看左下角的连接状态。连接成功后，先用下面的模拟消息验证流程。
-4. 关闭窗口或最小化会隐藏到系统托盘。点击托盘图标可打开主界面，右键菜单可暂停、重连、切换语言或退出。已有订阅时，正常启动直接进入托盘。
+1. 把 EXE 放进自己可写的固定目录，双击启动。无需管理员权限、Go 环境或额外界面运行库。
+2. 在 **订阅管理** 填写服务地址、Topic 和订阅令牌。服务地址例如 `https://ntfy.example.com`，Topic 单独填写，令牌框只填令牌值。请将示例替换成自己的配置。
+3. 保存后等左下角显示 **已连接**。关闭或最小化窗口会隐藏到托盘，右键托盘图标可暂停、重连、检查更新或退出。
 
-> **先保护好订阅。** 使用有访问控制的私有 Topic，或使用自己的 HTTPS ntfy 服务。公开可读写的 Topic 可能让其他人看到验证码或发来伪造消息。手机使用发布权限，电脑使用订阅权限。不要把真实 Topic、Token、短信或本地配置贴进 Issue、截图或提交记录。
+### 2. 在 iPhone 上转发整条短信
 
-## iPhone 快捷指令
-
-先在「快捷指令」中创建一条可手动运行的测试指令。
-
-1. 添加「文本」，填写 `【示例】您的验证码是 012345，请勿泄露。`。
-2. 添加「获取 URL 内容」，URL 为 `https://<你的服务>/<你的私有Topic>`，方法选择 `POST`。将请求体设置为「文件」，内容选择上一步的文本，按 UTF-8 纯文本发送。手机端发布地址末尾没有 `/sse`。
-3. 按下表设置标头。运行指令后，已连接的电脑应显示 `012345`。默认自动复制会替换剪贴板当前内容。
-4. 验证成功后，在「自动化」中使用「信息」触发器，限制为需要的发送人或包含验证码关键词的短信。用自动化输入中的信息内容替换测试文本。根据 iOS 版本选择可用的立即运行选项。
+1. 打开 **快捷指令 → 自动化 → 新建自动化 → 信息**，在 **信息包含** 填一个字 `码`。按需要限制发件人，并在系统提供该选项时选择 **立即运行**。[Apple 信息触发条件](https://support.apple.com/zh-cn/guide/shortcuts/apdd711f9dff/ios)
+2. 添加 **文本** 操作。点变量选择 **快捷指令输入** 里的信息正文（内容），只放这个变量，保留整条短信。不要在手机上截取数字。
+3. 添加 **获取 URL 内容**，地址填 `https://<服务域名>/<私有Topic>`，方法选 `POST`。请求体选 **文件**，值选上一步的文本。发布地址结尾不加 `/sse`。[Apple 请求体说明](https://support.apple.com/zh-cn/guide/shortcuts/apd58d46713f/ios)
+4. 设置下面的标头并保存。需要接收繁体或英文短信时，可另建包含 `碼`、`verification code` 或 `OTP` 的自动化。
 
 | HTTP 标头 | 值 | 用途 |
 | --- | --- | --- |
-| `Content-Type` | `text/plain; charset=utf-8` | 发送短信文本 |
-| `Authorization` | `Bearer <手机端发布令牌>` | 需要鉴权时使用 |
-| `X-Cache` | `no` | 要求 ntfy 不缓存这条消息 |
-| `X-Firebase` | `no` | 要求 ntfy 不通过 Firebase 转发 |
+| `Content-Type` | `text/plain; charset=utf-8` | 发送原始文本 |
+| `Authorization` | `Bearer <手机发布令牌>` | 服务要求鉴权时使用 |
+| `X-Cache` | `no` | 建议关闭此消息的服务端缓存 |
+| `X-Firebase` | `no` | 建议关闭此消息的 Firebase 转发 |
 
-关闭缓存后，电脑离线时可能错过消息。客户端只监听实时数据，不主动回放旧验证码。详见 [ntfy 发布说明](https://docs.ntfy.sh/publish/) 和 [SSE 订阅说明](https://docs.ntfy.sh/subscribe/api/#subscribe-as-sse-stream)。
+客户端仅监听实时消息。关闭缓存后，电脑离线时可能错过短信。详见 [ntfy 发布参数](https://docs.ntfy.sh/publish/)。
 
-需要明确来源时，可把下面的 JSON 序列化为文本发送到同一 Topic。建议用快捷指令「词典」组织内容后转换成 JSON，避免短信里的引号、换行破坏格式。
+### 3. 用模拟短信验证
+
+可先在手动快捷指令中把「文本」变量临时换成下列内容，逐条运行。确认后再使用自动化输入。
+
+| 测试正文 | 电脑端预期结果 |
+| --- | --- |
+| `【示例】您的验证码是 012345，5 分钟内有效。` | 显示和复制 `012345`，保留前导零和整条原文 |
+| `【书店】到店请出示会员码。` | 显示「未识别验证码」，可读原文，不触发复制或验证码提醒 |
+
+如需明确发送方，可把下列 JSON 序列化为文本发送到同一 Topic。用字典生成 JSON，可保留正文中的引号和换行。结构化输入只接受 `type=sms`，`content` 是完整原文，接收时间由电脑记录。
 
 ```json
-{
-  "type": "sms",
-  "sender": "Example",
-  "content": "Your verification code is 012345.",
-  "timestamp": 1798423740
-}
+{"type":"sms","sender":"Example","content":"Your verification code is 012345."}
 ```
 
-结构化消息只处理 `type=sms`。纯文本可以在正文前加 `【来源】` 或 `[Source]`。接收时间以电脑本地时间为准。
+## 阅读短信与调整识别
 
-## 日常操作
+- **验证码** 页面显示最新验证码和最近三条短信。单击条目阅读下方原文，双击有验证码的记录再次复制。**历史记录** 可搜索原文、来源、数字、日期和时间。
+- **识别规则** 优先执行自定义提取规则，再匹配中英文关键词附近的 4–8 位数字。内置规则尽量排除电话、金额、日期和订单号，识别结果仍需核对。纯数字默认不会触发复制。
+- **来源白名单** 用逗号分隔，留空允许全部。来源取自 JSON 的 `sender` 或纯文本开头的 `【来源】`、`[Source]`。别名每行一条，例如 `10600=示例银行`。来源标签无法验证发布者身份。
+- **提取规则** 每行一个 [Go 正则表达式](https://pkg.go.dev/regexp/syntax)，最多 16 条，每条只含一个捕获组，例如 `(?i)PIN[: ]+([0-9]{4,8})`。可另设正文必须匹配和排除条件，未通过过滤的消息不入库。
+- **订阅管理** 最多同时启用 16 个 Topic，各自连接和重试。默认心跳周期为 30 秒，连续两个周期没有 SSE 活动才断开，每 5 秒重试，最多 10 次。达到上限后可手动重连。
+- **偏好设置** 支持简体中文、繁體中文和 English，可调整深浅主题、开机启动、通知时长、自动复制、剪贴板清理计时和 `Ctrl + Alt + V` 复制最新验证码。定时清理只处理程序写入且之后未改变的内容。
+- 同一来源的相同验证码默认在 60 秒内只复制、提醒一次。不同事件的原文仍会保留。同一订阅重复送达的相同消息 ID 会被忽略。
 
-| 页面 | 操作 |
+## 检查更新与自动更新
+
+| 选择 | 操作与行为 |
 | --- | --- |
-| 验证码 | 查看最新验证码和最近四条记录。按按钮再次复制，双击记录也可复制 |
-| 历史记录 | 搜索来源、数字、日期或时间。选择后复制，清空需要确认 |
-| 订阅管理 | 新增、修改、删除服务和 Topic，每个订阅独立显示状态。最多同时启用 16 个订阅 |
-| 识别规则 | 编辑来源白名单、来源别名、提取规则以及正文包含和排除条件 |
-| 偏好设置 | 保存后立即应用语言、深浅主题、自动复制、开机启动、通知时长和快捷键等选项 |
-| 关于 | 手动检查更新或打开 GitHub 发布页 |
+| 手动更新 | 在 **关于与更新** 或托盘菜单点击 **检查更新**。找到可安装版本后，点击 **更新并重启** 并确认 |
+| 只接收提醒 | 在 **偏好设置** 开启 **自动检查更新**，保存后、启动时及每 24 小时检查正式版 |
+| 自动更新 | 再开启 **自动安装正式版更新**。下载并校验后，程序等窗口隐藏到托盘才重启。暂停监听、设置未保存或剪贴板待清理时会暂缓 |
 
-### 识别与过滤
+两个自动选项默认关闭。更新器仅查询本仓库 [最新正式 Release](https://github.com/wangpeng258/CodeLink/releases/latest)，跳过预发布版本和普通 Actions 构建。它会核对当前架构、[GitHub 提供的 SHA-256 摘要](https://docs.github.com/en/rest/releases/releases)、`SHA256SUMS.txt`、Go 程序路径和内嵌版本。缺少校验资料时请查看发布页。校验依赖 GitHub 仓库与 HTTPS，程序没有独立的代码签名。
 
-内置规则识别中英文验证码关键词附近的 4–8 位连续数字，保留前导零。规则会避开长号码、常见金额、订单号及日期。仅有数字且未命中自定义规则时不复制。识别属于启发式判断，建议用模拟短信检查自己的格式。
+安装时旧程序保留为 `原文件名.exe.previous`。若无法启动新进程，程序会尝试恢复旧文件。目录不可写时，可退出托盘程序后手动替换 EXE。版本回退前请备份数据，旧版可能无法读取新的加密历史。
 
-- **来源白名单**使用逗号分隔原始来源，忽略英文大小写。留空允许全部，启用后无来源消息会被过滤。来源由发布端提供，无法证明发布者身份。
-- **来源别名**每行一项，例如 `10600=示例银行`。别名用于历史和通知。
-- **正文过滤**支持 [Go 正则表达式](https://pkg.go.dev/regexp/syntax)。例如必须匹配 `登录|sign in`，排除 `广告|促销`。两个框均可留空。
-- **优先提取**每行一个表达式，按顺序执行，最多 16 条，每条恰好包含一个捕获组。例如 `(?i)PIN[: ]+([0-9]{4,8})`。捕获结果必须为 4–8 位完整数字。没有匹配时继续使用内置规则。
+## 隐私与本机文件
 
-### 默认设置
+文件位于 `%APPDATA%\CodeLink`。
 
-| 设置 | 默认值 | 行为 |
-| --- | --- | --- |
-| 服务地址 | `https://ntfy.sh` | Topic 必填。普通 HTTP 仅允许无令牌的本机回环调试 |
-| 心跳 / 重试 | 30 秒 / 5 秒 | 超过两个心跳周期无 SSE 行才断开，含注释的心跳也计入活动 |
-| 最大重试 | 10 次 | 首次连接失败后最多再试 10 次，成功重置计数。暂停后可手动重连 |
-| 历史 | 50 条 | **验证码在本机明文保存**。设为 0 会清空并停止持久化，只在当前会话显示最新码 |
-| 去重 | 60 秒 | 同一来源和验证码在窗口内只处理一次。设为 0 可关闭，消息 ID 仍会去重 |
-| 自动复制 / 定时清空 | 开 / 0 秒 | 0 关闭计时。启用后只清空仍由本程序持有且未被改写的剪贴板 |
-| 全局快捷键 | 关 | 启用 `Ctrl + Alt + V` 可复制最新验证码 |
-| 语言 / 主题 | 简体中文 / 浅色 | 支持 English、繁體中文和暗黑模式 |
-| 开机启动 / 长通知 | 关 / 关 | 开机启动使用当前用户注册表。通知可选短或长，实际时长由 Windows 控制 |
-| 自动检查更新 | 关 | 开启后在启动时及每 24 小时读取本仓库最新正式版本，不自动下载安装 |
+| 文件 | 内容及保留方式 |
+| --- | --- |
+| `config.json` | 地址和 Topic 为明文，订阅令牌使用当前 Windows 账户的 [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 保护 |
+| `history.json` | 每条短信的来源、原文、验证码、时间和复制状态一起加密。默认保留 50 条，上限 1,000 条，密文总量约 16 MiB，先移除最旧记录 |
+| `logs\app.log` | 仅写固定事件，约 256 KiB 轮转，额外保留一份。日志不写入原文、验证码、Topic 或令牌 |
 
-## 隐私与文件
+首次读取旧版历史时会加密迁移，旧记录无法补回原文。文件损坏或当前用户无法解密时会暂停写入。将 **保存数量** 设为 `0` 会清空历史并停止保存，此时仅在当前会话保留最新验证码。
 
-- `%APPDATA%\CodeLink\config.json` 存放配置。Topic 和地址是明文，Token 通过 Windows DPAPI 绑定当前用户。更换服务器需重新填写或移除原令牌。
-- `%APPDATA%\CodeLink\history.json` 只存 ID、来源、验证码、接收时间、是否复制。配置和历史均通过同目录临时文件替换写入。损坏的配置会回退到默认设置。
-- `%APPDATA%\CodeLink\logs\app.log` 只写固定事件描述。单个日志约 256 KiB，另保留一份轮转文件。程序没有遥测。
-- 短信正文会经过你选择的 ntfy 服务器。Windows 通知中心、剪贴板历史、云同步或其他剪贴板工具可能另有副本。清空 CodeLink 历史无法删除这些副本。
-- 桌面提醒优先使用 WinRT Toast。点击通知通过专用协议打开主界面。WinRT 调用失败时回退到托盘气泡。系统专注模式或通知设置可能阻止横幅显示。
+本机加密无法阻止当前账户下的程序读取数据。通知中心、剪贴板历史和跨设备同步可能另有副本。清空 CodeLink 历史不会删除这些副本。移除程序前请关闭开机启动，从托盘退出，删除 EXE 和备份。确认不再需要数据后再删除配置目录。
 
-### 移除
+## 技术与本地构建
 
-在偏好设置关闭开机启动，从托盘退出，再删除 EXE。需要删除本地记录时，先确认不再需要配置与历史，再移除 `%APPDATA%\CodeLink`。通知注册位于 `HKCU\Software\Classes\AppUserModelId\Wangpeng258.CodeLink` 和 `HKCU\Software\Classes\codelink-wp258`，开机启动值为 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\CodeLink`。
+CodeLink 使用 Go 标准库和 `golang.org/x/sys/windows`，通过 Win32、GDI、DWM 和系统托盘 API 实现界面。通知优先使用 WinRT Toast，失败时回退到托盘气泡。网络层使用 `net/http` 和可取消的 SSE 订阅。无需数据库、WebView 或额外的 CodeLink 后端。
 
-## 从源码构建
-
-开发环境使用 `go.mod` 指定版本的 Go 和 PowerShell。运行时只使用 Go 标准库、`golang.org/x/sys/windows` 及系统 API。脚本用 Go 生成两套资源对象，嵌入图标、DPI 清单与 Common Controls 清单，不需要 GCC 或 Windows SDK。
+在 Windows 上安装 [go.mod](go.mod) 指定的 Go 和 PowerShell 7，在项目根目录运行下列命令。
 
 ```powershell
 ./scripts/build.ps1 -Verify
+./scripts/package.ps1
 ```
 
-输出位于 `dist`。可加 `-Arch amd64` 或 `-Arch arm64`。构建关闭 CGO，使用 `-trimpath` 和 Windows GUI 子系统。
+构建脚本校验依赖，运行 `go vet` 和测试，由 [Logo](resources/logo.png) 生成多尺寸图标并嵌入清单，关闭 CGO，输出两个 Windows GUI 程序到 `dist`。可用 `-Arch amd64` 或 `-Arch arm64` 单独构建。第二条命令需要两个架构的文件，只在本地生成 `release` 目录和校验清单。
 
-[构建工作流](.github/workflows/build.yml) 在 main 推送、面向 main 的 PR 和手动触发时运行。两个架构分别在 GitHub 托管 Windows 运行器上执行依赖校验、`go vet`、`go test`、编译和 PE 检查。真实剪贴板测试仅在指定的托管运行器上启用。
+## GitHub Actions 构建与发布
 
-推送 `v` 开头的标签将触发独立的 [发布工作流](.github/workflows/release.yml)。请使用 `v主版本.次版本.修订号`，并先同步源码与清单版本。工作流复用构建任务，只有发布任务可写入 Release。产物包含两个版本化 EXE 及 `SHA256SUMS.txt`。
+进入 [Actions → Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml)，点击 **Run workflow**，选择分支和操作后运行。
 
-[变更记录](CHANGELOG.md) · [验证清单](docs/testing.md) · [MIT 许可证](LICENSE)
+| 下拉选项 | 完成后的结果 |
+| --- | --- |
+| **仅构建**（默认） | 在 x64 与 ARM64 Windows 运行器分别测试和编译，上传两个 Artifacts |
+| **构建并发布** | 两个架构都成功后，从同一次运行取出 EXE，校验版本，为本次提交创建标签及正式 Release，附两个带版本号的 EXE 和 `SHA256SUMS.txt` |
+
+普通 `main` 推送和面向 `main` 的 PR 仅构建。推送 `v*` 标签也可触发发布。发版前请同步 [应用版本](internal/app/update.go) 和 [清单版本](resources/manifest.xml)，例如 `1.3.0` 与 `1.3.0.0` 会生成 `v1.3.0`。版本不一致或标签已指向其他提交时会停止发布。只有[发布任务](.github/workflows/release.yml)申请仓库写权限。
+
+[验证清单](docs/testing.md) · [MIT 许可证](LICENSE)
+
+如有任何意见或报错，请访问项目网址 [https://github.com/wangpeng258/CodeLink](https://github.com/wangpeng258/CodeLink)。反馈时请附 Windows 版本、程序版本和模拟复现步骤，并隐去所有短信、验证码、Topic 和令牌。

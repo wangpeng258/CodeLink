@@ -23,7 +23,10 @@ type Parser struct {
 	custom           []*regexp.Regexp
 	require, exclude *regexp.Regexp
 }
-type Result struct{ Sender, Code string }
+type Result struct {
+	Sender, Code, Body string
+	Repeated           bool
+}
 
 var (
 	keyword      = regexp.MustCompile(`(?i)验证码|驗證碼|校验码|校驗碼|动态码|動態碼|短信码|簡訊碼|简讯码|登录码|登入碼|安全码|安全碼|\b(?:(?:verification|security|login|one[- ]time|confirmation|authentication)\s+code|otp|passcode|one[- ]time\s+password)\b`)
@@ -97,6 +100,14 @@ func safeSender(s string) string {
 	return s
 }
 func (p *Parser) Parse(message string) (Result, bool) {
+	result, accepted := p.Message(message)
+	return result, accepted && result.Code != ""
+}
+
+// Message returns an accepted SMS even when it has no code. Keep the exact
+// original separate from the normalized text used for recognition.
+func (p *Parser) Message(message string) (Result, bool) {
+	original := message
 	body := strings.TrimSpace(message)
 	sender := ""
 	if strings.HasPrefix(body, "{") || strings.HasPrefix(body, "[\"") {
@@ -104,13 +115,19 @@ func (p *Parser) Parse(message string) (Result, bool) {
 		if json.Unmarshal([]byte(body), &sms) != nil || !strings.EqualFold(sms.Type, "sms") {
 			return Result{}, false
 		}
-		body = strings.TrimSpace(sms.Content)
+		original = sms.Content
+		body = strings.TrimSpace(original)
 		sender = safeSender(sms.Sender)
+	}
+	if body == "" || strings.ContainsRune(original, '\x00') {
+		return Result{}, false
 	}
 	if sender == "" {
 		if m := prefix.FindStringSubmatch(body); m != nil {
 			sender = safeSender(m[1] + m[2])
-			body = strings.TrimSpace(body[len(m[0]):])
+			if sender != "" {
+				body = strings.TrimSpace(body[len(m[0]):])
+			}
 		}
 	}
 	key := strings.ToLower(sender)
@@ -124,12 +141,11 @@ func (p *Parser) Parse(message string) (Result, bool) {
 		if idx := r.FindStringSubmatchIndex(body); len(idx) == 4 && idx[2] >= 0 {
 			a, b := idx[2], idx[3]
 			if codeRE.MatchString(body[a:b]) && bounded(body, a, b) {
-				return Result{sender, body[a:b]}, true
+				return Result{Sender: sender, Code: body[a:b], Body: original}, true
 			}
 		}
 	}
-	code := extract(body)
-	return Result{sender, code}, code != ""
+	return Result{Sender: sender, Code: extract(body), Body: original}, true
 }
 func digit(c byte) bool { return c >= '0' && c <= '9' }
 func bounded(s string, a, b int) bool {
@@ -166,7 +182,7 @@ func extract(s string) string {
 				continue
 			}
 			gap := s[start:end]
-			if strings.ContainsAny(gap, "。;；!?！？\n") || digits.MatchString(gap) {
+			if strings.ContainsAny(strings.Trim(gap, " \r\n\t：:"), "。;；!?！？\n") || digits.MatchString(gap) {
 				continue
 			}
 			d := utf8.RuneCountInString(gap)
