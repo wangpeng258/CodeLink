@@ -40,7 +40,6 @@ var (
 	endPaint                      = user32.NewProc("EndPaint")
 	drawText                      = user32.NewProc("DrawTextW")
 	fillRect                      = user32.NewProc("FillRect")
-	drawFocusRect                 = user32.NewProc("DrawFocusRect")
 	getSystemMetrics              = user32.NewProc("GetSystemMetrics")
 	getDpiForSystem               = user32.NewProc("GetDpiForSystem")
 	setProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -51,8 +50,6 @@ var (
 	destroyMenu                   = user32.NewProc("DestroyMenu")
 	appendMenu                    = user32.NewProc("AppendMenuW")
 	registerWindowMessage         = user32.NewProc("RegisterWindowMessageW")
-	registerHotKey                = user32.NewProc("RegisterHotKey")
-	unregisterHotKey              = user32.NewProc("UnregisterHotKey")
 	setTimer                      = user32.NewProc("SetTimer")
 	killTimer                     = user32.NewProc("KillTimer")
 	systemParametersInfo          = user32.NewProc("SystemParametersInfoW")
@@ -130,20 +127,22 @@ type measureItem struct {
 type minMax struct{ Reserved, MaxSize, MaxPos, MinTrack, MaxTrack point }
 
 const (
-	wmDestroy          = 2
-	wmSize             = 5
-	wmPaint            = 15
-	wmClose            = 16
-	wmErase            = 20
-	wmMinMax           = 36
-	wmDrawItem         = 43
-	wmMeasureItem      = 44
-	wmCommand          = 273
-	wmTimer            = 275
-	wmCtlEdit          = 307
-	wmCtlList          = 308
-	wmCtlStatic        = 312
-	wmHotkey           = 0x312
+	wmDestroy     = 2
+	wmSize        = 5
+	wmPaint       = 15
+	wmClose       = 16
+	wmErase       = 20
+	wmMinMax      = 36
+	wmDrawItem    = 43
+	wmMeasureItem = 44
+	wmCommand     = 273
+	wmTimer       = 275
+	wmCtlEdit     = 307
+	wmCtlList     = 308
+	wmCtlStatic   = 312
+
+	wmSettingChange    = 0x1a
+	wmThemeChange      = 0x31a
 	wmDpiChanged       = 0x2e0
 	wmTray             = 0x8001
 	wmEvent            = 0x8002

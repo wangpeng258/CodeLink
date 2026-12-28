@@ -35,9 +35,11 @@ const (
 	idAdd
 	idRemove
 	idTopic
+	idTitle
 	idURL
 	idToken
 	idForget
+	idTrial
 	idAllow
 	idAliases
 	idExtract
@@ -51,8 +53,6 @@ const (
 	idAutoClear
 	idStartup
 	idAutoCopy
-	idDark
-	idHotkey
 	idLong
 	idUpdateAuto
 	idCheck
@@ -66,7 +66,8 @@ const (
 	idProject
 	idInstall
 	idAutoInstall
-	idLang = 300
+	idLang  = 300
+	idTheme = 310
 )
 const (
 	normal       = 0x80
@@ -108,8 +109,8 @@ func (a *window) add(id, kind int, caption string, x, y, w, h, style int) *contr
 		hwnd, _, _ := createWindowEx.Call(0, uintptr(unsafe.Pointer(wide(class))), uintptr(unsafe.Pointer(wide(caption))), flags, 0, 0, 0, 0, a.hwnd, n(id), a.instance, 0)
 		c := &control{hwnd: hwnd, kind: kind, caption: caption}
 		a.controls[id] = c
-		if a.cfg.Dark {
-			setWindowTheme.Call(hwnd, uintptr(unsafe.Pointer(wide("DarkMode_Explorer"))), 0)
+		if a.dark {
+			applyControlTheme(hwnd, true)
 		}
 		if kind == field {
 			if style == readOnlyBody {
@@ -127,14 +128,14 @@ func (a *window) add(id, kind int, caption string, x, y, w, h, style int) *contr
 	c.kind = kind
 	send(c.hwnd, 0x30, a.fonts[bodyFont], 0)
 	if kind == list {
-		send(c.hwnd, 0x1a0, 0, n(a.px(39)))
+		send(c.hwnd, 0x1a0, 0, n(a.px(rowHeight)))
 	}
 	c.area = a.area(x, y, w, h)
 	if kind == field {
 		x += 10
-		y += 8
+		y += 9
 		w -= 20
-		h -= 15
+		h -= 16
 	}
 	if kind == list {
 		x += 2
@@ -146,14 +147,14 @@ func (a *window) add(id, kind int, caption string, x, y, w, h, style int) *contr
 	return c
 }
 func (a *window) btn(id, kind int, key string, x, y, w int) *control {
-	return a.add(id, kind, a.t[key], x, y, w, 38, 0)
+	return a.add(id, kind, a.t[key], x, y, w, 40, 0)
 }
 func (a *window) edit(id int, key, val string, x, y, w, h, style int) {
-	a.note(x, y, w, 21, a.t[key], smallFont, a.p.muted, dtLeft)
+	a.note(x, y, w, 21, a.t[key], smallFont, a.p.text, dtLeft)
 	if style == multiline {
 		val = strings.ReplaceAll(strings.ReplaceAll(val, "\r\n", "\n"), "\n", "\r\n")
 	}
-	a.add(id, field, val, x, y+25, w, h, style)
+	a.add(id, field, val, x, y+27, w, h, style)
 }
 func (a *window) check(id int, key string, selected bool, x, y, w int) {
 	fresh := a.controls[id] == nil
@@ -185,6 +186,7 @@ func (a *window) selection() int {
 	return int(int32(send(a.hw(idList), lbGetSel, 0, 0)))
 }
 func (a *window) table(x, y, w, h int, rows []row, empty string, selected int) {
+	fresh := a.hw(idList) == 0
 	c := a.add(idList, list, "", x, y, w, h, 0)
 	placeholder := len(rows) == 0
 	if placeholder {
@@ -206,7 +208,9 @@ func (a *window) table(x, y, w, h int, rows []row, empty string, selected int) {
 	if !placeholder && selected >= 0 && selected < len(rows) {
 		send(hwnd, lbSetSel, n(selected), 0)
 	}
-	if top < uintptr(len(rows)) {
+	// A fresh list must scroll to the selected subscription. On a timer
+	// refresh preserve the user's current scroll position instead.
+	if !fresh && top < uintptr(len(rows)) {
 		send(hwnd, 0x197, top, 0)
 	}
 	send(hwnd, 0xb, 1, 0)
@@ -223,17 +227,24 @@ func (a *window) change(page int) {
 	a.page = page
 	a.dirty = false
 	a.lang = a.cfg.Language
+	a.theme = a.cfg.Theme
+	a.refreshTheme()
 	a.layoutBusy = false
 	a.layout()
 	switch page {
 	case pageSources:
-		focus(a.hw(idTopic))
+		focus(a.hw(idTitle))
 	case pageHistory:
 		focus(a.hw(idSearch))
 	case pageRules:
-		focus(a.hw(idAllow))
+		focus(a.hw(idTrial))
 	case pageOptions:
-		focus(a.hw(idHeartbeat))
+		for i, theme := range themes {
+			if theme == a.theme {
+				focus(a.hw(idTheme + i))
+				break
+			}
+		}
 	default:
 		focus(a.hw(page))
 	}

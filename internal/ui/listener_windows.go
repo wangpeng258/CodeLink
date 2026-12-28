@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/wangpeng258/CodeLink/internal/clipboard"
@@ -40,6 +39,13 @@ func (a *window) restart() {
 	current := a.generation
 	sources := a.cfg.Sources()
 	a.states = make([]string, len(sources))
+	// Retain the latest real heartbeat across pauses and reconnects. Endpoint
+	// keys prevent a removed subscription's time from following its row index.
+	times := make(map[string]time.Time, len(sources))
+	for _, src := range sources {
+		times[src.Endpoint()] = a.heartbeats[src.Endpoint()]
+	}
+	a.heartbeats = times
 	if !a.paused {
 		ctx, stop := context.WithCancel(a.ctx)
 		a.stop = stop
@@ -50,7 +56,7 @@ func (a *window) restart() {
 				a.alert("CodeLink", a.t["token_invalid"])
 				continue
 			}
-			client := ntfy.Client{URL: strings.TrimRight(s.Base, "/") + "/" + s.Topic + "/sse", Token: token, Heartbeat: time.Duration(a.cfg.Heartbeat) * time.Second, Retry: time.Duration(a.cfg.Retry) * time.Second, Retries: a.cfg.MaxRetries}
+			client := ntfy.Client{URL: s.Endpoint() + "/sse", Token: token, Heartbeat: time.Duration(a.cfg.Heartbeat) * time.Second, Retry: time.Duration(a.cfg.Retry) * time.Second, Retries: a.cfg.MaxRetries}
 			a.workers.Go(func() {
 				client.Run(ctx, func(e ntfy.Event) { a.queue(ctx, delivery{generation: current, index: i, event: e}) })
 			})
@@ -74,19 +80,26 @@ func (a *window) drain() {
 				continue
 			}
 			e := d.event
-			if e.State == ntfy.Message {
-				src := a.cfg.Sources()[d.index]
-				v, ok := a.receiver.Accept(src.Base+"/"+src.Topic, e.ID, e.Body, a.cfg.DuplicateSeconds, time.Now())
+			src := a.cfg.Sources()[d.index]
+			switch e.State {
+			case ntfy.Heartbeat:
+				prev := a.heartbeats[src.Endpoint()]
+				a.heartbeats[src.Endpoint()] = e.At
+				if a.page == pageSources && prev.Unix() != e.At.Unix() {
+					a.layout()
+				}
+			case ntfy.Message:
+				v, ok := a.receiver.Accept(src.Endpoint(), e.ID, e.Body, a.cfg.DuplicateSeconds, time.Now())
 				if ok {
 					entry := history.New(v.Sender, v.Code)
 					entry.Body = v.Body
 					a.receive(entry, v.Repeated)
 				}
-			} else {
+			default:
 				a.states[d.index] = e.State
 				if e.State == ntfy.Stopped {
 					a.log.Record(storage.Paused)
-					a.alert("CodeLink · "+a.cfg.Sources()[d.index].Host(), a.t["retry_note"])
+					a.alert("CodeLink · "+src.Name(), a.t["retry_note"])
 				}
 				a.layout()
 			}
@@ -117,7 +130,7 @@ func (a *window) receive(e history.Entry, repeated bool) {
 	}
 	if deliver {
 		a.latest = e
-		// The latest-code card and hotkey need no copy of the full SMS.
+		// The latest-code card needs no copy of the full SMS.
 		a.latest.Body = ""
 	}
 	if err := a.history.Add(e); err != nil {

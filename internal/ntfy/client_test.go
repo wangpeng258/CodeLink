@@ -17,8 +17,13 @@ func TestFrames(t *testing.T) {
 	var events []Event
 	touched := 0
 	err := scan(strings.NewReader(wire), func() { touched++ }, func(e Event) { events = append(events, e) })
-	if err != io.EOF || len(events) != 1 || events[0].Body != "hello" || events[0].ID != "a" || touched < 8 {
+	if err != io.EOF || len(events) != 3 || events[2].Body != "hello" || events[2].ID != "a" || touched < 8 {
 		t.Fatal(err, events, touched)
+	}
+	for _, e := range events[:2] {
+		if e.State != Heartbeat || e.At.IsZero() || e.Body != "" {
+			t.Fatal("missing heartbeat timestamp", e)
+		}
 	}
 	if err := scan(strings.NewReader(strings.Repeat("data: abc\n", maxFrame/2)), func() {}, func(Event) {}); err == io.EOF {
 		t.Fatal("no frame limit")
@@ -72,8 +77,15 @@ func TestKeepaliveThenStall(t *testing.T) {
 	defer cancel()
 	c := Client{URL: s.URL, Token: "test", Heartbeat: 120 * time.Millisecond, Retry: time.Millisecond, Retries: 1}
 	var states []string
-	c.Run(ctx, func(e Event) { states = append(states, e.State) })
-	if strings.Join(states, ",") != "connecting,connected,message,retrying,connecting,stopped" {
+	pulses := 0
+	c.Run(ctx, func(e Event) {
+		if e.State == Heartbeat {
+			pulses++
+			return
+		}
+		states = append(states, e.State)
+	})
+	if pulses != 9 || strings.Join(states, ",") != "connecting,connected,message,retrying,connecting,stopped" {
 		t.Fatal(states)
 	}
 }

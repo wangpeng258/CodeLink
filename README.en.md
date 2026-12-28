@@ -1,130 +1,112 @@
-<p align="center"><img src="resources/logo.png" width="96" height="96" alt="CodeLink"></p>
+<p align="center"><img src="resources/logo.png" width="88" height="88" alt="CodeLink"></p>
 
 # CodeLink (码达)
 
-**Copy a verification code from your iPhone to your Windows clipboard.** An iOS automation forwards each matching message in full. CodeLink extracts the code on your PC, shows a notification and keeps the original text available for review.
+**Receive a code on your iPhone and paste it on Windows.** An iOS shortcut sends each matching message in full to your private ntfy channel (topic). CodeLink listens on your PC, extracts the code and copies it. Select a message to read the original.
 
-[简体中文](README.md) · English · [Releases](https://github.com/wangpeng258/CodeLink/releases) · [Build and publish](#build-and-publish-with-github-actions) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · English · [Download](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.0 builds](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [Troubleshooting](#troubleshooting)
 
-[![Windows build](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml/badge.svg)](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml)
+![CodeLink in dark mode showing fictional messages and a six-digit code](docs/home-en.png)
 
-![CodeLink in dark mode with fictional messages and codes](docs/home-en.png)
+## 1. Download and open CodeLink
 
-## How it works
+1. Under **Assets** on the [latest release](https://github.com/wangpeng258/CodeLink/releases/latest), choose a file ending in `windows-amd64.exe` for Intel/AMD PCs or `windows-arm64.exe` for Windows on ARM. To check, open **Windows Settings → System → About → System type**.
+2. Put the EXE in a permanent folder you can write to and double-click it. To switch from Simplified Chinese, select **偏好设置 → English → 保存**, then open **Subscriptions**.
+3. If 1.4.0 is not yet available on Releases, sign in to GitHub, open a successful [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) run and unzip the matching download from **Artifacts**.
 
-1. An iPhone Shortcuts automation checks each new message for the simplified Chinese character **码**. It sends the **full text of that matching message** over HTTPS to a private ntfy topic. You can choose a different phrase for English messages.
-2. CodeLink maintains an [ntfy SSE connection](https://docs.ntfy.sh/subscribe/api/#subscribe-as-sse-stream). The Windows client filters messages and extracts verification codes locally.
-3. Accepted messages appear in history. By default, a new code goes to the clipboard and triggers a Windows notification. If a message has no recognizable code, you can still read the original. The clipboard and the latest code stay unchanged.
+## 2. Connect your PC to ntfy
 
-> **Set up a private topic before enabling the automation.** The character 码 can also match membership and pickup messages. Your ntfy server can read the entire forwarded text. Use a trusted HTTPS server with access controls, a publish-only credential on your phone and a read-only credential on your PC. A public topic could let someone else read or inject messages. Limit senders on the phone to control what leaves your device. Desktop filters run after forwarding.
+The phone and PC use the same channel. Set up a [private ntfy topic with access controls](https://docs.ntfy.sh/config/#access-control) on a trusted hosted service or your own server.
 
-## Quick start
+> The server receives the whole message. Use HTTPS and restrict who can read and publish. The examples below are fictional. Substitute your own details and keep real messages off public topics.
 
-### 1. Set up Windows
-
-Download the matching EXE from [Releases](https://github.com/wangpeng258/CodeLink/releases). If there is no release yet, sign in to GitHub, open a successful [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) run, then download and unzip the appropriate **Artifact**. Artifacts expire after 30 days.
-
-| Device | Filename ending |
+| Field | What to enter |
 | --- | --- |
-| Intel or AMD 64-bit PC | `windows-amd64.exe` |
-| Windows on ARM | `windows-arm64.exe` |
+| Title | A label such as `Work phone`. The name stays on the PC. Leave it empty to show the server name |
+| Topic | Just the channel name, e.g. `demo-work-8921` |
+| ntfy server URL | The server base URL, e.g. `https://ntfy.example.com`. Omit the topic and `/sse` |
+| Bearer token | Your PC’s read token if required. Enter only the token value |
 
-1. Put the EXE in a permanent folder you can write to and open it. No administrator privileges, Go installation or GUI runtime are required.
-2. To switch from Simplified Chinese, open **偏好设置 → English → 保存**. Under **Subscriptions**, enter your server URL, topic and read token. For example, use `https://ntfy.example.com` as the base URL and put the topic in its own field. Enter just the token value.
-3. Save and wait for **Connected** in the lower left. Closing or minimizing the window sends it to the tray. Right-click the icon to pause, reconnect, check for updates or quit.
+Select **Save** and wait for **Connected** in the lower left. To connect another phone, choose **Add topic** and give it its own title and topic.
 
-### 2. Forward the entire message from iPhone
+![Subscriptions showing the title, status and last heartbeat for two phones](docs/subscriptions-en.png)
 
-1. Open **Shortcuts → Automation → New Automation → Message**. Set **Message Contains** to `码`. Optionally restrict senders. Select **Run Immediately** if offered. For English or Traditional Chinese, set up additional triggers such as `verification code`, `OTP` or `碼`. [Apple’s message triggers](https://support.apple.com/guide/shortcuts/apdd711f9dff/ios)
-2. Add a **Text** action. Insert the message content from **Shortcut Input** as the only variable. Keep the whole body, including line breaks. CodeLink handles number extraction.
-3. Add **Get Contents of URL**. Set the URL to `https://<your-server>/<private-topic>`, method to `POST` and request body to **File**. Choose the Text output from step 2. Omit `/sse` from this publishing URL. [Apple’s request body guide](https://support.apple.com/en-au/guide/shortcuts/apd58d46713f/ios)
-4. Add the headers below and save the automation.
+**Last heartbeat** shows the local time when the PC last received a heartbeat for that topic during this session. It reads “Waiting” on a new connection until the first heartbeat arrives. Check the status too. A paused or disconnected topic retains its last time.
 
-| Header | Value | Purpose |
-| --- | --- | --- |
-| `Content-Type` | `text/plain; charset=utf-8` | Send plain text |
-| `Authorization` | `Bearer <phone-publish-token>` | Authenticate when required |
-| `X-Cache` | `no` | Ask ntfy to skip caching this message |
-| `X-Firebase` | `no` | Ask ntfy to skip Firebase forwarding |
+## 3. Send a test from your iPhone
 
-CodeLink listens for live events only. With caching disabled, messages sent while the PC is offline can be lost. See [ntfy publishing options](https://docs.ntfy.sh/publish/).
+1. Open **Shortcuts**, tap **+**, add a **Text** action and enter `[Example] Your login code is 012345.`
+2. Add **Get Contents of URL**. Combine the server URL, a slash and the topic. The example above gives `https://ntfy.example.com/demo-work-8921`.
+3. Expand the action, select **POST**, choose **File** for the request body and set the file variable to the **Text** output from step 1. Add the headers below. [Apple’s request body guide](https://support.apple.com/en-au/guide/shortcuts/apd58d46713f/ios)
+4. Run the shortcut. Look for **012345** on your PC, then press `Ctrl + V` in Notepad to check the leading zero. Select the message in CodeLink to read the full text.
 
-### 3. Try sample messages
-
-For a manual test, use a regular shortcut with each sample in the Text action before connecting it to the automation input.
-
-| Sample | Expected result |
+| Header | Value |
 | --- | --- |
-| `【示例】您的验证码是 012345，5 分钟内有效。` | Displays and copies `012345` with the leading zero and shows the entire message |
-| `【书店】到店请出示会员码。` | Displays “No code” and the full text. No clipboard write or code notification |
-| `[Example] Your verification code is 012345.` | Extracts `012345` when sent manually or through an English trigger |
+| `Content-Type` | `text/plain; charset=utf-8` |
+| `Authorization` | If required, enter `Bearer <phone-publish-token>` with a space after Bearer |
+| `X-Cache` | Use `no` to request that the server skip caching this message |
+| `X-Firebase` | Use `no` to request that ntfy skip Firebase forwarding |
 
-For explicit sender information, serialize a dictionary like this one to text and send it to the same topic. Use a JSON encoder to preserve quotes and line breaks. CodeLink accepts structured messages with `type=sms`, treats `content` as the original body and records the PC’s local receipt time.
+## 4. Forward matching messages automatically
 
-```json
-{"type":"sms","sender":"Example","content":"Your verification code is 012345."}
-```
+1. Open **Shortcuts → Automation → New Automation → Message**. Set **Message Contains** to `login code` for the English example or `码` for Simplified Chinese. Optionally restrict senders. Select **Run Immediately** if available. [Apple’s message triggers](https://support.apple.com/guide/shortcuts/apdd711f9dff/ios)
+2. Add the same **Text** and **Get Contents of URL** actions to the automation. Replace the sample text with **Shortcut Input → Message Content**. Insert the whole body as the only variable. CodeLink extracts the number on the PC.
+3. Save the automation. Have a trusted contact send a fictional message with the trigger phrase. Create additional triggers for `OTP`, `verification code` or `碼` as needed.
 
-## Reading messages and tuning recognition
+A broad trigger can also match messages about memberships or pickups. If CodeLink finds no code, the accepted message remains readable and the clipboard stays unchanged. Restrict senders on your phone to limit what leaves it. Windows filtering happens after forwarding.
 
-- **Codes** shows the latest code and the three most recent messages. Select a row to read the original message. Double-click a row with a code to copy it again. Search **History** by text, sender, code, date or time.
-- **Rules** runs custom patterns first. Built-in recognition looks for 4–8 digits close to English or Chinese verification phrases and tries to skip phone numbers, amounts, dates and order IDs. Check the original when in doubt. Bare numbers alone do not trigger copying by default.
-- Separate allowed sender names with commas. An empty allowlist accepts all senders. A sender comes from a JSON `sender` field or a leading `【name】` or `[name]`. Add one alias per line, such as `10600=Example Bank`. Sender labels do not authenticate the publisher.
-- Define up to 16 [Go regular expressions](https://pkg.go.dev/regexp/syntax), one per line, with one capture group each, such as `(?i)PIN[: ]+([0-9]{4,8})`. Use required and excluded patterns to filter message bodies before storage.
-- **Subscriptions** supports up to 16 simultaneous topics with independent connections. By default, two idle 30-second heartbeat intervals trigger a reconnect. CodeLink retries every five seconds up to ten times. You can then reconnect manually.
-- **Preferences** includes Simplified Chinese, Traditional Chinese and English, light and dark themes, startup at sign-in, notification duration, automatic copying, timed clipboard clearing and an optional `Ctrl + Alt + V` shortcut to copy the latest code. Timed clearing only affects unchanged clipboard content owned by CodeLink.
-- The same code from the same sender triggers copying and notification once per 60 seconds by default. Distinct events retain their full text. Replayed message IDs on a subscription are ignored.
+## Try the recognition rules
 
-## Checking and installing updates
+**Leave every rule empty to get started.** Built-in rules look for 4–8 digits near Chinese or English verification phrases. To try a change, edit **Rules → Test message** and watch the result on the right. The test never saves the sample, copies a code or sends a notification.
 
-| Mode | Behavior |
+![Rules page showing an editable sample and the result](docs/rules-en.png)
+
+| Goal | Setting |
 | --- | --- |
-| Manual | Select **About → Check now** or check from the tray. Select **Update and restart** and confirm when an installable version is available |
-| Notify only | Enable **Check for updates daily** in **Preferences**. CodeLink checks after you enable it, at startup and every 24 hours |
-| Automatic | Also enable **Install stable updates and restart when hidden in the tray**. After verification, CodeLink waits until the window is hidden. Paused listening, unsaved edits and pending clipboard cleanup delay the restart |
+| Only accept Example and Bank | Enter `Example,Bank` under **Allow senders**. A plain message can start with `[Example]` or `【Example】`. An active allowlist also drops messages without a sender |
+| Display `10600` as “Example Bank” | Add `10600=Example Bank` under **Sender aliases**, one entry per line. Use the original sender for the allowlist |
+| Extract `0006` from `PIN: 0006` | Add `PIN: ([0-9]{4,8})` under **Custom patterns**. Parentheses mark the digits to copy. Built-in rules still run if no custom pattern matches |
+| Keep login or signup messages | Enter `login\|signup` under **Must match**. The vertical bar means “or” |
+| Ignore ads and promotions | Enter `advertisement\|promotion` under **Skip matches**. Filtered messages are discarded |
 
-Both automatic options default to off. The updater reads the repository’s [latest stable Release](https://github.com/wangpeng258/CodeLink/releases/latest). It ignores prereleases and ordinary Actions builds. It verifies the architecture, [GitHub asset digests](https://docs.github.com/en/rest/releases/releases), `SHA256SUMS.txt`, Go command path and embedded version. If verification data is missing, check the release page. These checks depend on GitHub and HTTPS. The executable has no independent code signature.
+Try adding `login` to **Skip matches** while the sample reads `[Example] Your login code is 012345.` The result becomes “Filtered”. Clear the field and the code returns. Select **Save** when the result looks right.
 
-The previous program is kept as `filename.exe.previous`. If the new process cannot start, CodeLink attempts to restore the old file. If the folder is read-only, quit from the tray and replace the EXE manually. Back up your data before downgrading. Older clients may be unable to read encrypted history.
+## Everyday use
 
-## Privacy and local files
+- **Copy again** with **Copy code** or double-click a row with a code. Search **History** by text, sender, code or date.
+- **Theme** in **Preferences** offers Auto, Light and Dark. Auto follows Windows app mode by default. Choose a mode and save.
+- **Run in the background** by minimizing or closing the window. Right-click the tray icon to pause, reconnect or quit. Enable **Start at sign-in** to launch automatically.
+- **History** keeps 50 encrypted records by default. Set the size to `0` and save to erase and disable it. You can also set a clipboard timer. Windows clipboard history, cloud sync and notifications may retain separate copies.
+- **Updates** are available under **About → Check now**. Daily checks and automatic installation are optional and off by default. Auto-install waits for the window to be hidden in the tray and only tracks stable Releases.
 
-CodeLink stores its files under `%APPDATA%\CodeLink`.
+<details>
+<summary>View the preferences screenshot</summary>
 
-| File | Contents and retention |
+![Theme, language, history and update controls](docs/preferences-en.png)
+
+</details>
+
+## Troubleshooting
+
+| Symptom | What to check |
 | --- | --- |
-| `config.json` | Server and topic in plain text. Subscription tokens are protected by [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) for the current user |
-| `history.json` | Each record protects the sender, original body, code, time and copy status together. The default is 50 records, with a maximum of 1,000 and a protected data budget of about 16 MiB. The oldest records expire first |
-| `logs\app.log` | Fixed event descriptions only. Rotates at about 256 KiB with one backup. No message bodies, codes, topics or tokens |
+| Connection fails or retries stop | Verify the server URL, topic and read permission. Select **Reconnect** |
+| Connected but no messages | Run the manual test in step 3. Check the phone’s POST URL, publishing permission and text body. Try clearing desktop filters |
+| The manual test passes but automation fails | Check the trigger phrase, run mode and message content variable |
+| The message arrives without a copy | Check automatic copying and try the text under **Rules**. The same code from the same sender triggers only one automatic copy and alert in 60 seconds by default |
+| Missed a message while offline | CodeLink listens for live messages only. Request a fresh code after reconnecting |
 
-CodeLink encrypts legacy history on first read. Earlier records have no original text to recover. A damaged or unreadable history file pauses new writes. Setting the history limit to `0` clears saved messages and disables history. Only the latest code remains in the current session.
+<details>
+<summary>Advanced use and building from source</summary>
 
-Programs running under your Windows account can still access your data. Windows notifications, clipboard history and cloud sync may retain separate copies after CodeLink history is cleared. To uninstall, disable startup, quit from the tray and remove the EXE and its backup. Delete the data directory only if you no longer need it.
+- You can post serialized JSON text to the same topic, e.g. `{"type":"sms","sender":"Example","content":"Your login code is 012345."}`. See [ntfy publishing](https://docs.ntfy.sh/publish/) and [SSE subscriptions](https://docs.ntfy.sh/subscribe/api/#subscribe-as-sse-stream).
+- Custom extraction accepts up to 16 [Go regular expressions](https://pkg.go.dev/regexp/syntax), one per line with one capture group each.
+- Files live in `%APPDATA%\CodeLink`. [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects tokens and history for the current user. Titles, server URLs and topics are plain text.
+- The app uses Go, Win32 and WinRT. Install the Go version from [go.mod](go.mod) and PowerShell 7. Run `./scripts/build.ps1 -Verify` for both Windows architectures. Output goes to `dist`.
+- Open [Actions → Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) and select **Run workflow**. Choose **仅构建** (build only) or **构建并发布** (build and publish). Sync the [app version](internal/app/update.go) and [manifest](resources/manifest.xml) before publishing. After both tests pass, the Release includes both EXEs and `SHA256SUMS.txt`. Normal main pushes and PRs only build. Pushing a `v*` tag also triggers publication.
 
-## Implementation and local builds
+</details>
 
-The application uses the Go standard library and `golang.org/x/sys/windows`. Win32, GDI, DWM and shell APIs provide the window and tray icon. WinRT Toast notifications fall back to tray balloons. The network layer uses `net/http` with cancellable SSE subscriptions. There is no database, WebView or separate CodeLink backend.
+For feedback and error reports, visit [https://github.com/wangpeng258/CodeLink](https://github.com/wangpeng258/CodeLink). Use fictional data and redact all messages, codes, topics and tokens.
 
-Install the Go version in [go.mod](go.mod) and PowerShell 7 on Windows. From the project root run the following commands.
-
-```powershell
-./scripts/build.ps1 -Verify
-./scripts/package.ps1
-```
-
-The build script verifies modules, runs `go vet` and tests, generates multi-size icons from the [logo](resources/logo.png), embeds the manifest and builds two Windows GUI executables in `dist` with CGO disabled. Use `-Arch amd64` or `-Arch arm64` for a single target. Packaging needs both architectures and writes versioned files and checksums locally to `release`.
-
-## Build and publish with GitHub Actions
-
-Open [Actions → Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml), select **Run workflow**, choose a branch and pick an operation.
-
-| Menu option | Result |
-| --- | --- |
-| **仅构建** (Build only, default) | Tests and compiles on native x64 and ARM64 Windows runners and uploads two artifacts |
-| **构建并发布** (Build and publish) | After both builds pass, checks versions and publishes a tag and stable Release for the tested commit using the same run’s two executables and `SHA256SUMS.txt` |
-
-Pushes to `main` and pull requests targeting `main` only build. Pushing a `v*` tag also requests publication. Keep the [application version](internal/app/update.go) and [manifest](resources/manifest.xml) in sync. For example, `1.3.0` and `1.3.0.0` produce `v1.3.0`. Publication stops if versions disagree or the tag points to a different commit. Only the [release job](.github/workflows/release.yml) requests repository write access.
-
-[Test checklist](docs/testing.md) · [MIT license](LICENSE)
-
-For feedback and error reports, visit [https://github.com/wangpeng258/CodeLink](https://github.com/wangpeng258/CodeLink). Include your Windows and CodeLink versions and steps to reproduce with fictional data. Redact all messages, codes, topics and tokens.
+[Changelog](CHANGELOG.md) · [Test checklist](docs/testing.md) · [MIT license](LICENSE)

@@ -20,10 +20,12 @@ const (
 	Waiting    = "retrying"
 	Stopped    = "stopped"
 	Message    = "message"
+	Heartbeat  = "keepalive"
 )
 
 type Event struct {
 	State   string
+	At      time.Time
 	ID      string
 	Body    string
 	Attempt int
@@ -111,10 +113,17 @@ func scan(r io.Reader, touch func(), emit func(Event)) error {
 		touch()
 		line := sc.Text()
 		if line == "" {
-			if data.Len() > 0 && (kind == "" || kind == Message) {
+			if data.Len() > 0 && (kind == "" || kind == Message || kind == Heartbeat) {
 				var v struct{ Event, ID, Message, Encoding string }
-				if json.Unmarshal([]byte(data.String()), &v) == nil && v.Event == Message && v.Encoding == "" && v.Message != "" {
-					emit(Event{State: Message, ID: v.ID, Body: v.Message})
+				if json.Unmarshal([]byte(data.String()), &v) == nil && (kind == "" || kind == v.Event) {
+					switch v.Event {
+					case Heartbeat:
+						emit(Event{State: Heartbeat, At: time.Now()})
+					case Message:
+						if v.Encoding == "" && v.Message != "" {
+							emit(Event{State: Message, ID: v.ID, Body: v.Message})
+						}
+					}
 				}
 			}
 			data.Reset()
@@ -122,6 +131,8 @@ func scan(r io.Reader, touch func(), emit func(Event)) error {
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
+			// Some SSE proxies send comment heartbeats between events.
+			emit(Event{State: Heartbeat, At: time.Now()})
 			continue
 		}
 		key, val, _ := strings.Cut(line, ":")

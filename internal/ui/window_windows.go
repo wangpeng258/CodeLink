@@ -25,44 +25,45 @@ import (
 const className = "CodeLink.WP258.NativeWindow"
 
 type window struct {
-	hwnd, instance, icon                            uintptr
-	brandIcon, smallIcon                            uintptr
-	taskbar                                         uint32
-	dpi, width, height                              int
-	page                                            int
-	layoutBusy, tray, toasts, hotkey, paused, dirty bool
-	dir, lang, feedback                             string
-	updates                                         updateState
-	feedbackColor                                   uintptr
-	t                                               i18n.Text
-	cfg                                             config.Config
-	log                                             *storage.Logger
-	history                                         *history.Store
-	entries                                         []history.Entry
-	latest                                          history.Entry
-	receiver                                        app.Receiver
-	generation, sourceIndex                         int
-	states                                          []string
-	clipSeq                                         uint32
-	ctx                                             context.Context
-	cancel, stop                                    context.CancelFunc
-	inbox                                           chan delivery
-	workers                                         sync.WaitGroup
-	controls                                        map[int]*control
-	menuText                                        map[int]string
-	labels                                          []label
-	blocks                                          []block
-	rows                                            []row
-	fonts                                           [8]uintptr
-	brushes, pens                                   map[uintptr]uintptr
-	p                                               palette
+	hwnd, instance, icon                          uintptr
+	brandIcon, smallIcon                          uintptr
+	taskbar                                       uint32
+	dpi, width, height                            int
+	page                                          int
+	layoutBusy, tray, toasts, dark, paused, dirty bool
+	dir, lang, theme, feedback                    string
+	updates                                       updateState
+	feedbackColor                                 uintptr
+	t                                             i18n.Text
+	cfg                                           config.Config
+	log                                           *storage.Logger
+	history                                       *history.Store
+	entries                                       []history.Entry
+	latest                                        history.Entry
+	receiver                                      app.Receiver
+	generation, sourceIndex                       int
+	heartbeats                                    map[string]time.Time
+	states                                        []string
+	clipSeq                                       uint32
+	ctx                                           context.Context
+	cancel, stop                                  context.CancelFunc
+	inbox                                         chan delivery
+	workers                                       sync.WaitGroup
+	controls                                      map[int]*control
+	menuText                                      map[int]string
+	labels                                        []label
+	blocks                                        []block
+	rows                                          []row
+	fonts                                         [8]uintptr
+	brushes, pens                                 map[uintptr]uintptr
+	p                                             palette
 }
 
 var active *window
 var callback = windows.NewCallback(windowProc)
 
 func newWindow(dir string, c config.Config, h *history.Store) *window {
-	a := &window{dir: dir, cfg: c, history: h, log: &storage.Logger{Dir: dir}, sourceIndex: -1, t: i18n.Load(c.Language), inbox: make(chan delivery, 128)}
+	a := &window{dir: dir, cfg: c, theme: c.Theme, history: h, log: &storage.Logger{Dir: dir}, sourceIndex: -1, t: i18n.Load(c.Language), inbox: make(chan delivery, 128)}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	if c.Topic != "" {
 		a.sourceIndex = 0
@@ -132,10 +133,6 @@ func Run() {
 		return
 	}
 	a.installTray()
-	if c.Hotkey && !a.enableHotkey() {
-		a.log.Record(storage.HotkeyFailed)
-		a.warn("hotkey_error")
-	}
 	if c.Topic == "" {
 		a.change(pageSources)
 		a.show()
@@ -196,8 +193,8 @@ func (a *window) create() error {
 	}
 	work := workArea()
 	ww, wh := int(work.R-work.L), int(work.B-work.T)
-	a.dpi = max(72, min(a.dpi, ww*96/808, wh*96/636))
-	w, h := min(ww, a.px(866)), min(wh, a.px(662))
+	a.dpi = max(72, min(a.dpi, ww*96/850, wh*96/676))
+	w, h := min(ww, a.px(948)), min(wh, a.px(728))
 	hwnd, _, err := createWindowEx.Call(0, uintptr(unsafe.Pointer(wc.Name)), uintptr(unsafe.Pointer(wide("CodeLink"))),
 		wsOverlappedWindow|wsClipChildren, n(int(work.L)+(ww-w)/2), n(int(work.T)+(wh-h)/2), n(w), n(h), 0, 0, a.instance, 0)
 	if hwnd == 0 {
@@ -227,7 +224,7 @@ func (a *window) show() {
 	setForegroundWindow.Call(a.hwnd)
 	updateWindow.Call(a.hwnd)
 	if a.page == pageSources {
-		focus(a.hw(idTopic))
+		focus(a.hw(idTitle))
 	}
 }
 func (a *window) hide() {
@@ -261,6 +258,9 @@ func (a *window) loop() {
 					if a.page != pageSources {
 						a.copyRow()
 					}
+				case idTrial:
+					// Enter in the sample field must not save unfinished rules.
+					a.layout()
 				default:
 					if c := a.controls[int(id)]; c != nil && c.kind != field {
 						a.command(int(id), 0)
@@ -282,7 +282,7 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 	a := active
 	if a != nil {
 		if msg == wmMinMax && l != 0 {
-			param[minMax](l).MinTrack = point{int32(a.px(798)), int32(a.px(624))}
+			param[minMax](l).MinTrack = point{int32(a.px(840)), int32(a.px(666))}
 			return 0
 		}
 		if a.hwnd != 0 && a.hwnd == h {
@@ -326,7 +326,7 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 						d.Width = uint32(a.px(208))
 						d.Height = uint32(a.px(33))
 					} else {
-						d.Height = uint32(a.px(39))
+						d.Height = uint32(a.px(rowHeight))
 					}
 				}
 				return 1
@@ -337,11 +337,10 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 			case wmCommand:
 				a.command(int(w&0xffff), int((w>>16)&0xffff))
 				return 0
-			case wmHotkey:
-				if w == 1 && a.hotkey {
-					a.copyEntry(a.latest)
+			case wmSettingChange, wmThemeChange:
+				if a.theme == config.ThemeAuto && a.brushes != nil {
+					a.refreshTheme()
 				}
-				return 0
 			case wmTray:
 				a.trayClick(l)
 				return 0
@@ -361,9 +360,6 @@ func windowProc(h uintptr, msg uint32, w, l uintptr) uintptr {
 				a.cancel()
 				if a.tray {
 					a.removeTray()
-				}
-				if a.hotkey {
-					unregisterHotKey.Call(h, 1)
 				}
 				postQuitMessage.Call(0)
 				return 0

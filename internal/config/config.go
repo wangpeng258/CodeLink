@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"net/url"
@@ -9,12 +10,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/wangpeng258/CodeLink/internal/storage"
 	"github.com/wangpeng258/CodeLink/internal/verification"
 )
 
 type Source struct {
+	Title string `json:"title,omitempty"`
 	Topic string `json:"ntfy_topic"`
 	Base  string `json:"ntfy_base_url"`
 	// Ciphertext is bound to the signed-in Windows user. Never serialize plaintext.
@@ -29,6 +33,36 @@ func (s Source) Host() string {
 	return u.Host
 }
 
+func (s Source) Name() string {
+	if s.Title != "" {
+		return s.Title
+	}
+	return s.Host()
+}
+
+// A local label can change without interrupting a live subscription.
+func (s Source) Endpoint() string {
+	return strings.TrimRight(s.Base, "/") + "/" + s.Topic
+}
+
+func SameConnections(a, b []Source) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Endpoint() != b[i].Endpoint() || a[i].Protected != b[i].Protected {
+			return false
+		}
+	}
+	return true
+}
+
+const (
+	ThemeAuto  = "auto"
+	ThemeLight = "light"
+	ThemeDark  = "dark"
+)
+
 type Config struct {
 	Source
 	Others           []Source           `json:"additional_sources,omitempty"`
@@ -38,11 +72,10 @@ type Config struct {
 	Limit            int                `json:"history_limit"`
 	AutoStart        bool               `json:"auto_start"`
 	AutoCopy         bool               `json:"auto_copy"`
-	Dark             bool               `json:"dark_mode"`
+	Theme            string             `json:"theme"`
 	Language         string             `json:"language"`
 	ClearSeconds     int                `json:"clear_clipboard_seconds"`
 	DuplicateSeconds int                `json:"duplicate_window_seconds"`
-	Hotkey           bool               `json:"global_hotkey"`
 	LongToast        bool               `json:"long_toast"`
 	CheckUpdates     bool               `json:"check_updates"`
 	AutoInstall      bool               `json:"auto_install_updates"`
@@ -50,7 +83,26 @@ type Config struct {
 }
 
 func Defaults() Config {
-	return Config{Source: Source{Base: "https://ntfy.sh"}, Heartbeat: 30, Retry: 5, MaxRetries: 10, Limit: 50, AutoCopy: true, Language: "zh-CN", DuplicateSeconds: 60}
+	return Config{Source: Source{Base: "https://ntfy.sh"}, Heartbeat: 30, Retry: 5, MaxRetries: 10, Limit: 50, AutoCopy: true, Language: "zh-CN", Theme: ThemeAuto, DuplicateSeconds: 60}
+}
+
+func (c *Config) UnmarshalJSON(data []byte) error {
+	type plain Config
+	legacy := struct {
+		*plain
+		Dark bool `json:"dark_mode"`
+	}{plain: (*plain)(c)}
+	c.Theme = ""
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return err
+	}
+	if c.Theme == "" {
+		c.Theme = ThemeAuto
+		if legacy.Dark {
+			c.Theme = ThemeDark
+		}
+	}
+	return nil
 }
 func (c Config) Sources() []Source {
 	if c.Topic == "" {
@@ -70,6 +122,9 @@ func (c *Config) SetSources(src []Source) {
 var topicRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func (s Source) Validate() error {
+	if utf8.RuneCountInString(s.Title) > 32 || strings.IndexFunc(s.Title, unicode.IsControl) >= 0 {
+		return errors.New("title_invalid")
+	}
 	if !topicRE.MatchString(s.Topic) {
 		return errors.New("topic_invalid")
 	}
@@ -89,6 +144,9 @@ func (s Source) Validate() error {
 	return nil
 }
 func (c Config) Validate() error {
+	if c.Theme != ThemeAuto && c.Theme != ThemeLight && c.Theme != ThemeDark {
+		return errors.New("theme_invalid")
+	}
 	if c.Heartbeat < 1 || c.Heartbeat > 3600 || c.Retry < 1 || c.Retry > 3600 || c.MaxRetries < 0 || c.MaxRetries > 999 || c.Limit < 0 || c.Limit > 1000 || c.ClearSeconds < 0 || c.ClearSeconds > 86400 || c.DuplicateSeconds < 0 || c.DuplicateSeconds > 86400 {
 		return errors.New("range_invalid")
 	}
@@ -106,7 +164,7 @@ func (c Config) Validate() error {
 		if err := s.Validate(); err != nil {
 			return err
 		}
-		k := strings.TrimRight(s.Base, "/") + "/" + s.Topic
+		k := s.Endpoint()
 		if seen[k] {
 			return errors.New("exists")
 		}

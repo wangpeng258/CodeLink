@@ -37,7 +37,12 @@ func (a *window) command(id, code int) {
 		return
 	}
 	if code == 0x300 && id != idBody {
-		a.dirty = true
+		if id != idTrial {
+			a.dirty = true
+		}
+		if a.page == pageRules {
+			a.layout()
+		}
 		return
 	}
 	if id == idList {
@@ -90,6 +95,13 @@ func (a *window) command(id, code int) {
 			invalid(a.hw(idUpdateAuto))
 		}
 		invalid(c.hwnd)
+		return
+	}
+	if id >= idTheme && id < idTheme+len(themes) {
+		a.dirty = true
+		a.theme = themes[id-idTheme]
+		a.refreshTheme()
+		a.layout()
 		return
 	}
 	if id >= idLang && id < idLang+len(i18n.Languages) {
@@ -161,13 +173,16 @@ func (a *window) command(id, code int) {
 		}
 	}
 }
+func (a *window) rulesFromForm() verification.Rules {
+	return verification.Rules{Allow: a.value(idAllow), Aliases: a.value(idAliases), Extract: a.value(idExtract), Require: a.value(idRequire), Exclude: a.value(idExclude)}
+}
 func (a *window) save() {
 	c := a.cfg
 	index := a.sourceIndex
 	switch a.page {
 	case pageSources:
 		src := c.Sources()
-		s := config.Source{Topic: a.value(idTopic), Base: strings.TrimRight(a.value(idURL), "/")}
+		s := config.Source{Title: a.value(idTitle), Topic: a.value(idTopic), Base: strings.TrimRight(a.value(idURL), "/")}
 		token := a.value(idToken)
 		if index >= 0 && index < len(src) && !a.checked(idForget) && token == "" {
 			old := src[index]
@@ -207,14 +222,13 @@ func (a *window) save() {
 		}
 		c.AutoStart = a.checked(idStartup)
 		c.AutoCopy = a.checked(idAutoCopy)
-		c.Dark = a.checked(idDark)
-		c.Hotkey = a.checked(idHotkey)
+		c.Theme = a.theme
 		c.LongToast = a.checked(idLong)
 		c.CheckUpdates = a.checked(idUpdateAuto)
 		c.AutoInstall = a.checked(idAutoInstall)
 		c.Language = a.lang
 	case pageRules:
-		c.Rules = verification.Rules{Allow: a.value(idAllow), Aliases: a.value(idAliases), Extract: a.value(idExtract), Require: a.value(idRequire), Exclude: a.value(idExclude)}
+		c.Rules = a.rulesFromForm()
 	default:
 		return
 	}
@@ -226,15 +240,8 @@ func (a *window) save() {
 			page = pageHome
 		}
 		a.change(page)
-		if page != pageSources {
-			a.feedbackFor("saved", false)
-		}
+		a.feedbackFor("saved", false)
 	}
-}
-func (a *window) enableHotkey() bool {
-	ok, _, _ := registerHotKey.Call(a.hwnd, 1, 0x4003, 'V')
-	a.hotkey = ok != 0
-	return a.hotkey
 }
 func (a *window) commit(c config.Config) bool {
 	if err := c.Validate(); err != nil {
@@ -242,36 +249,19 @@ func (a *window) commit(c config.Config) bool {
 		return false
 	}
 	old := a.cfg
-	wantsKey := c.Hotkey && !a.hotkey
-	if wantsKey && !a.enableHotkey() {
-		a.warn("hotkey_error")
-		return false
-	}
-	rollbackKey := func() {
-		if wantsKey {
-			unregisterHotKey.Call(a.hwnd, 1)
-			a.hotkey = false
-		}
-	}
 	if c.AutoStart != old.AutoStart {
 		if err := startup.Set(c.AutoStart); err != nil {
-			rollbackKey()
 			a.warn("startup_error")
 			return false
 		}
 	}
 	if err := c.Save(a.dir); err != nil {
-		rollbackKey()
 		if c.AutoStart != old.AutoStart {
 			_ = startup.Set(old.AutoStart)
 		}
 		a.log.Record(storage.SaveFailed)
 		a.warn("storage_error")
 		return false
-	}
-	if !c.Hotkey && a.hotkey {
-		unregisterHotKey.Call(a.hwnd, 1)
-		a.hotkey = false
 	}
 	if c.ClearSeconds != old.ClearSeconds {
 		killTimer.Call(a.hwnd, timerClear)
@@ -289,12 +279,12 @@ func (a *window) commit(c config.Config) bool {
 	}
 	a.cfg = c
 	a.receiver.Parser, _ = c.Rules.Compile()
-	if c.Language != old.Language || c.Dark != old.Dark {
+	if c.Language != old.Language {
 		a.t = i18n.Load(c.Language)
 		a.dropTheme()
 		a.newTheme()
 	}
-	if !slices.Equal(c.Sources(), old.Sources()) || c.Heartbeat != old.Heartbeat || c.Retry != old.Retry || c.MaxRetries != old.MaxRetries {
+	if !config.SameConnections(c.Sources(), old.Sources()) || c.Heartbeat != old.Heartbeat || c.Retry != old.Retry || c.MaxRetries != old.MaxRetries {
 		a.paused = false
 		a.restart()
 	}

@@ -51,7 +51,11 @@ func TestNativePages(t *testing.T) {
 	a.latest = entry
 	for i, lang := range i18n.Languages {
 		a.cfg.Language = lang
-		a.cfg.Dark = i == 1
+		a.cfg.Theme = config.ThemeLight
+		if i == 1 {
+			a.cfg.Theme = config.ThemeDark
+		}
+		a.theme = a.cfg.Theme
 		a.t = i18n.Load(lang)
 		a.dropTheme()
 		a.newTheme()
@@ -126,6 +130,9 @@ func TestTwoSubscriptionsAndPause(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Path == "/a/sse" {
+			fmt.Fprint(w, "event: keepalive\ndata: {\"event\":\"keepalive\"}\n\n")
+		}
 		for range 2 {
 			fmt.Fprintf(w, "data: {\"event\":\"message\",\"id\":\"same\",\"message\":\"[Test] OTP %s\"}\n\n", code)
 		}
@@ -147,6 +154,7 @@ func TestTwoSubscriptionsAndPause(t *testing.T) {
 	}
 	defer func() { destroyWindow.Call(a.hwnd); a.workers.Wait(); a.dropTheme(); active = nil }()
 	a.change(pageSources)
+	setText(a.hw(idTitle), "First")
 	setText(a.hw(idTopic), "a")
 	setText(a.hw(idURL), server.URL)
 	a.save()
@@ -154,6 +162,7 @@ func TestTwoSubscriptionsAndPause(t *testing.T) {
 		t.Fatal("first save")
 	}
 	a.command(idAdd, 0)
+	setText(a.hw(idTitle), "Second")
 	setText(a.hw(idTopic), "b")
 	setText(a.hw(idURL), server.URL)
 	a.save()
@@ -169,12 +178,144 @@ func TestTwoSubscriptionsAndPause(t *testing.T) {
 	if c, err = config.Load(dir); err != nil || len(c.Sources()) != 2 {
 		t.Fatal("settings not persisted")
 	}
+	if a.rows[0][0].s != "First" || a.rows[1][0].s != "Second" ||
+		a.heartbeats[c.Endpoint()].IsZero() || !a.heartbeats[c.Others[0].Endpoint()].IsZero() ||
+		a.rows[1][3].s != a.t["waiting_heartbeat"] {
+		t.Fatal("independent heartbeat or title failed", a.rows)
+	}
 	old := a.generation
+	first := a.heartbeats[c.Endpoint()]
+	beat := first.Add(5 * time.Minute)
+	setText(a.hw(idTitle), "Renamed")
+	a.queue(a.ctx, delivery{generation: old, index: 1, event: ntfy.Event{State: ntfy.Heartbeat, At: beat}})
+	a.drain()
+	if a.value(idTitle) != "Renamed" || a.rows[1][3].s != beat.Local().Format("01-02  15:04:05") || a.heartbeats[c.Endpoint()] != first {
+		t.Fatal("heartbeat overwrote edit or another subscription")
+	}
+	a.save()
+	if a.generation != old || a.rows[1][0].s != "Renamed" {
+		t.Fatal("renaming broke connection")
+	}
 	a.command(idPause, 0)
+	a.queue(a.ctx, delivery{generation: old, index: 1, event: ntfy.Event{State: ntfy.Heartbeat, At: time.Now()}})
 	a.queue(a.ctx, delivery{generation: old, event: ntfy.Event{State: ntfy.Message, Body: "OTP 3333"}})
 	a.drain()
-	if !a.paused || len(h.Search("")) != 2 {
+	if !a.paused || len(h.Search("")) != 2 || a.heartbeats[c.Others[0].Endpoint()] != beat {
 		t.Fatal("stale event after pause")
+	}
+}
+
+func TestCompactControlLayout(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dir := t.TempDir()
+	h, err := history.Open(dir, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := config.Defaults()
+	c.Source = config.Source{Title: "Example", Topic: "sample", Base: "https://example.org", Protected: "placeholder"}
+	a := newWindow(dir, c, h)
+	if err = a.create(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { destroyWindow.Call(a.hwnd); a.dropTheme(); active = nil }()
+	a.width, a.height = 824, 625
+	for _, dpi := range []int{96, 144, 192} {
+		a.dpi = dpi
+		a.dropTheme()
+		a.newTheme()
+		for page := pageHome; page <= pageAbout; page++ {
+			a.change(page)
+			for id, control := range a.controls {
+				r := control.area
+				if r.L < 0 || r.T < 0 || r.L >= r.R || r.T >= r.B || int(r.R) > a.px(a.width) || int(r.B) > a.px(a.height) {
+					t.Fatalf("dpi %d page %d control %d outside window: %+v", dpi, page, id, r)
+				}
+				for other, v := range a.controls {
+					b := v.area
+					if id < other && r.L < b.R && r.R > b.L && r.T < b.B && r.B > b.T {
+						t.Fatalf("dpi %d page %d controls %d and %d overlap", dpi, page, id, other)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestThemeAndLocalRulePreview(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dir := t.TempDir()
+	h, err := history.Open(dir, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newWindow(dir, config.Defaults(), h)
+	if err := a.create(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { destroyWindow.Call(a.hwnd); a.dropTheme(); active = nil }()
+	a.change(pageOptions)
+	if !a.checked(idTheme) || a.dark != systemDark() {
+		t.Fatal("automatic theme")
+	}
+	setText(a.hw(idHeartbeat), "35")
+	a.command(idTheme+2, 0)
+	if !a.dark || !a.checked(idTheme+2) || a.value(idHeartbeat) != "35" {
+		t.Fatal("dark preview")
+	}
+	a.command(idCancel, 0)
+	if a.dark != systemDark() || a.cfg.Theme != config.ThemeAuto {
+		t.Fatal("theme preview not reverted")
+	}
+	a.change(pageOptions)
+	a.command(idTheme+1, 0)
+	a.save()
+	if c, err := config.Load(dir); err != nil || c.Theme != config.ThemeLight || a.dark {
+		t.Fatal("light mode was not saved")
+	}
+	a.command(idTheme, 0)
+	a.save()
+	a.change(pageRules)
+	test := func(want string) {
+		t.Helper()
+		if got, _ := a.rulePreview(); got != want {
+			t.Fatalf("preview %q, want %q", got, want)
+		}
+		for _, l := range a.labels {
+			if l.text == want {
+				return
+			}
+		}
+		t.Fatal("preview label missing", want)
+	}
+	test("012345")
+	setText(a.hw(idTrial), "[Shop] PIN: 0006")
+	if a.dirty {
+		t.Fatal("sample must not change settings")
+	}
+	test(a.t["no_code"])
+	// Win32 multiline edits do not send EN_CHANGE for WM_SETTEXT.
+	// Replace the selection as a user paste would, without touching the clipboard.
+	sendMessage.Call(a.hw(idExtract), 0xc2, 1, uintptr(unsafe.Pointer(wide("PIN: ([0-9]{4,8})"))))
+	test("0006")
+	setText(a.hw(idAllow), "Bank")
+	test(a.t["trial_filtered"])
+	setText(a.hw(idAllow), "Bank,Shop")
+	setText(a.hw(idExclude), "PIN")
+	test(a.t["trial_filtered"])
+	setText(a.hw(idExclude), "(")
+	test(a.t["trial_error"])
+	setText(a.hw(idExclude), "sale")
+	a.applyColors(!systemDark())
+	send(a.hwnd, wmSettingChange, 0, 0)
+	if a.dark != systemDark() || a.value(idTrial) != "[Shop] PIN: 0006" || a.value(idAllow) != "Bank,Shop" {
+		t.Fatal("system theme lost unsaved edits")
+	}
+	test("0006")
+	if len(h.Search("")) != 0 || a.latest.Code != "" || a.clipSeq != 0 || a.cfg.Rules.Extract != "" {
+		t.Fatal("trial changed live state")
 	}
 }
 

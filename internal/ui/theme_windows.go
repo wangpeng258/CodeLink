@@ -3,16 +3,76 @@ package ui
 import (
 	"strings"
 	"unsafe"
+
+	"github.com/wangpeng258/CodeLink/internal/config"
+	"golang.org/x/sys/windows/registry"
 )
 
-type palette struct{ bg, side, surface, text, muted, line, accent, onAccent, tint, alert, pressed uintptr }
+type palette struct{ bg, side, surface, text, muted, line, accent, onAccent, tint, alert, pressed, online, subtle, inactive uintptr }
 
 func rgb(v uintptr) uintptr { return (v&255)<<16 | v&0xff00 | v>>16 }
 func colors(dark bool) palette {
 	if dark {
-		return palette{0x0e1727, 0x121f34, 0x192941, 0xf3f7ff, 0xb2c2da, 0x435a7b, 0x82c2ff, 0x062044, 0x1c3964, 0xffa39b, 0x60a5ef}
+		return palette{
+			bg: 0x101a2b, side: 0x132137, surface: 0x1b2b42, text: 0xf4f8ff,
+			muted: 0xb4c5de, line: 0x3e5574, accent: 0x8ac7ff, onAccent: 0x082348,
+			tint: 0x203f68, alert: 0xffaaa5, pressed: 0x6db3f6, online: 0x58dfb4,
+			subtle: 0x263951, inactive: 0x617994,
+		}
 	}
-	return palette{0xf5f8ff, 0xffffff, 0xffffff, 0x102443, 0x49607f, 0xc8d6ea, 0x0058d0, 0xffffff, 0xe3efff, 0xb42c2c, 0x00459f}
+	return palette{
+		bg: 0xf5f8fd, side: 0xffffff, surface: 0xffffff, text: 0x122641,
+		muted: 0x506581, line: 0xd6e1f0, accent: 0x065bcd, onAccent: 0xffffff,
+		tint: 0xe3efff, alert: 0xb63640, pressed: 0x0047aa, online: 0x09765d,
+		subtle: 0xebf1f9, inactive: 0x788ba5,
+	}
+}
+
+var themes = []string{config.ThemeAuto, config.ThemeLight, config.ThemeDark}
+
+func systemDark() bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	v, _, err := k.GetIntegerValue("AppsUseLightTheme")
+	return err == nil && v == 0
+}
+
+func wantsDark(theme string) bool {
+	return theme == config.ThemeDark || theme == config.ThemeAuto && systemDark()
+}
+
+func applyControlTheme(hwnd uintptr, dark bool) {
+	if dark {
+		setWindowTheme.Call(hwnd, uintptr(unsafe.Pointer(wide("DarkMode_Explorer"))), 0)
+		return
+	}
+	setWindowTheme.Call(hwnd, 0, 0)
+}
+
+// Keep the child windows alive across system changes. This preserves the
+// current input, insertion point and selection, including unsaved settings.
+func (a *window) refreshTheme() {
+	dark := wantsDark(a.theme)
+	if a.dark == dark {
+		return
+	}
+	a.applyColors(dark)
+	for _, c := range a.controls {
+		applyControlTheme(c.hwnd, dark)
+	}
+	a.layout()
+}
+
+func (a *window) applyColors(useDark bool) {
+	a.dark = useDark
+	a.p = colors(useDark)
+	dark := uint32(flag(useDark))
+	if hr, _, _ := dwmSetWindowAttribute.Call(a.hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4); int32(hr) < 0 {
+		dwmSetWindowAttribute.Call(a.hwnd, 19, uintptr(unsafe.Pointer(&dark)), 4)
+	}
 }
 
 const (
@@ -47,7 +107,7 @@ func (a *window) area(x, y, w, h int) rect {
 	return rect{int32(a.px(x)), int32(a.px(y)), int32(a.px(x + w)), int32(a.px(y + h))}
 }
 func (a *window) newTheme() {
-	a.p = colors(a.cfg.Dark)
+	a.applyColors(wantsDark(a.theme))
 	name := "Segoe UI"
 	if strings.HasPrefix(a.cfg.Language, "zh-") {
 		name = "Microsoft YaHei UI"
@@ -55,16 +115,15 @@ func (a *window) newTheme() {
 			name = "Microsoft JhengHei UI"
 		}
 	}
-	specs := []fontSpec{{name, 15, 400}, {name, 15, 600}, {name, 25, 600}, {"Consolas", 54, 700}, {name, 13, 400}, {"Segoe UI", 21, 700}, {"Segoe MDL2 Assets", 17, 400}, {"Segoe UI", 17, 700}}
+	specs := []fontSpec{
+		{name, 16, 400}, {name, 16, 600}, {name, 27, 600}, {"Consolas", 56, 700},
+		{name, 14, 400}, {"Segoe UI", 23, 700}, {"Segoe MDL2 Assets", 18, 400}, {"Segoe UI", 16, 600},
+	}
 	for i, s := range specs {
 		a.fonts[i], _, _ = createFont.Call(n(-a.px(s.size)), 0, 0, 0, n(s.weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide(s.face))))
 	}
 	a.brushes = map[uintptr]uintptr{}
 	a.pens = map[uintptr]uintptr{}
-	dark := uint32(flag(a.cfg.Dark))
-	if hr, _, _ := dwmSetWindowAttribute.Call(a.hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4); int32(hr) < 0 {
-		dwmSetWindowAttribute.Call(a.hwnd, 19, uintptr(unsafe.Pointer(&dark)), 4)
-	}
 }
 func (a *window) dropTheme() {
 	for _, obj := range a.fonts {
@@ -138,12 +197,12 @@ func (a *window) drawSurface(dc uintptr, client rect) {
 		a.rounded(dc, b.area, b.fill, b.border, b.radius)
 	}
 	if a.page == pageHome {
-		a.banner(dc, a.area(left, 80, a.width-left-30, 154))
+		a.banner(dc, a.area(left, 84, a.width-left-margin, 156))
 	}
 	if a.icon != 0 {
-		drawIconEx.Call(dc, n(a.px(16)), n(a.px(18)), a.icon, n(a.px(40)), n(a.px(40)), 0, 0, 3)
+		drawIconEx.Call(dc, n(a.px(18)), n(a.px(22)), a.icon, n(a.px(44)), n(a.px(44)), 0, 0, 3)
 		if a.page == pageAbout {
-			drawIconEx.Call(dc, n(a.px(left+18)), n(a.px(98)), a.brandIcon, n(a.px(82)), n(a.px(82)), 0, 0, 3)
+			drawIconEx.Call(dc, n(a.px(left+18)), n(a.px(102)), a.brandIcon, n(a.px(82)), n(a.px(82)), 0, 0, 3)
 		}
 	}
 	for _, l := range a.labels {
@@ -153,10 +212,13 @@ func (a *window) drawSurface(dc uintptr, client rect) {
 	for _, c := range a.controls {
 		if c.kind == field || c.kind == list {
 			line := a.p.line
+			r := c.area
 			if c.hwnd == cur {
 				line = a.p.accent
+				a.rounded(dc, r, line, line, 10)
+				r = inset(r, int32(a.px(1)))
 			}
-			a.rounded(dc, c.area, a.p.surface, line, 7)
+			a.rounded(dc, r, a.p.surface, line, 9)
 		}
 	}
 }
@@ -169,14 +231,14 @@ type vertex struct {
 }
 
 func (a *window) banner(dc uintptr, r rect) {
-	colors := [2]vertex{{r.L, r.T, 0x0800, 0x7100, 0xda00, 0}, {r.R, r.B, 0, 0x4900, 0xc900, 0}}
-	if a.cfg.Dark {
+	colors := [2]vertex{{r.L, r.T, 0x0700, 0x6800, 0xd800, 0}, {r.R, r.B, 0, 0x4900, 0xc900, 0}}
+	if a.dark {
 		colors[0].g = 0x5800
 		colors[0].b = 0xbc00
 		colors[1].g = 0x3400
 		colors[1].b = 0x9100
 	}
-	corners := n(a.px(32))
+	corners := n(a.px(36))
 	region, _, _ := roundRegion.Call(uintptr(r.L), uintptr(r.T), uintptr(r.R), uintptr(r.B), corners, corners)
 	saved, _, _ := saveDC.Call(dc)
 	if r.L >= 0 {
@@ -187,6 +249,16 @@ func (a *window) banner(dc uintptr, r rect) {
 	restoreDC.Call(dc, saved)
 	deleteObject.Call(region)
 }
+func inset(r rect, size int32) rect {
+	return rect{r.L + size, r.T + size, r.R - size, r.B - size}
+}
+
+func (a *window) rail(dc uintptr, r rect, offset int) {
+	x := r.L + int32(a.px(offset))
+	y := (r.T+r.B)/2 - int32(a.px(11))
+	a.rounded(dc, rect{x, y, x + int32(a.px(4)), y + int32(a.px(22))}, a.p.accent, a.p.accent, 2)
+}
+
 func (a *window) drawItem(d *drawItem) {
 	if d.Kind == 1 {
 		a.drawMenu(d)
@@ -196,111 +268,122 @@ func (a *window) drawItem(d *drawItem) {
 	if c == nil {
 		return
 	}
-	r, dc := d.Area, d.DC
-	pad := int32(a.px(12))
+	r, dc, p := d.Area, d.DC, a.p
+	px := func(i int) int32 { return int32(a.px(i)) }
+	pressed, disabled := d.State&1 != 0, d.State&4 != 0
+	focused := d.State&0x10 != 0 && d.State&0x200 == 0
 	if c.kind == list {
-		bg := a.p.surface
-		if d.State&1 != 0 {
-			bg = a.p.tint
+		a.fill(dc, r, p.surface)
+		if int(d.Index) >= len(a.rows) {
+			return
 		}
-		a.fill(dc, r, bg)
-		if int(d.Index) < len(a.rows) {
-			row := a.rows[d.Index]
-			x := r.L + pad
-			for _, part := range row {
-				edge := x + int32(a.px(part.width))
-				if part.width <= 0 {
-					edge = r.R - pad
-				}
-				a.text(dc, rect{x, r.T, edge, r.B}, part.s, part.font, part.color, part.align)
-				x = edge + pad
+		if pressed {
+			a.rounded(dc, inset(r, px(2)), p.tint, p.tint, 7)
+			a.rail(dc, r, 6)
+		}
+		x := r.L + px(16)
+		for i, part := range a.rows[d.Index] {
+			edge := x + px(part.width)
+			if part.width <= 0 {
+				edge = r.R - px(16)
 			}
-		}
-	} else {
-		bg, line, fg, font := a.p.surface, a.p.line, a.p.text, bodyFont
-		a.fill(dc, r, a.p.bg)
-		switch c.kind {
-		case nav:
-			a.fill(dc, r, a.p.side)
-			bg = a.p.side
-			line = bg
-			if c.selected {
-				bg = a.p.tint
-				line = bg
-				fg = a.p.accent
-				font = strongFont
+			fg, font := part.color, part.font
+			if pressed && i == 0 && part.align != dtCenter {
+				fg, font = p.accent, strongFont
 			}
-		case primary:
-			bg = a.p.accent
-			line = bg
-			fg = a.p.onAccent
-			font = strongFont
-		case inverse:
-			// Continue the banner through the corners of the owner-drawn button.
-			offX := c.area.L - int32(a.px(left))
-			offY := c.area.T - int32(a.px(80))
-			a.banner(dc, rect{-offX, -offY, int32(a.px(a.width-left-30)) - offX, int32(a.px(154)) - offY})
-			bg, line, fg, font = 0xffffff, 0xffffff, 0x004fc6, strongFont
-		case danger:
-			fg = a.p.alert
-		case toggle:
-			bg = a.p.bg
-			line = bg
-		case choice:
-			if c.selected {
-				bg = a.p.tint
-				line = a.p.accent
-				fg = a.p.accent
-			}
+			a.text(dc, rect{x, r.T, edge, r.B}, part.s, font, fg, part.align)
+			x = edge + px(12)
 		}
-		if d.State&4 != 0 {
-			fg = a.p.muted
-			bg = a.p.side
-			line = bg
-		}
-		if d.State&1 != 0 {
-			bg = a.p.tint
-			line = a.p.accent
-			fg = a.p.accent
-			if c.kind == primary {
-				bg = a.p.pressed
-				line = bg
-				fg = a.p.onAccent
-			}
-		}
-		if d.State&0x10 != 0 {
-			line = a.p.accent
-		}
-		a.rounded(dc, r, bg, line, 7)
-		align := uintptr(dtCenter)
-		if c.kind == nav {
-			icon := r
-			icon.L += pad
-			icon.R = icon.L + int32(a.px(22))
-			a.text(dc, icon, c.icon, iconFont, fg, dtCenter)
-			r.L = icon.R + pad
-			r.R -= pad / 2
-			align = dtLeft
-		} else if c.kind == toggle {
-			size := int32(a.px(18))
-			check := rect{r.L + 4, (r.B - size) / 2, r.L + 4 + size, (r.B + size) / 2}
-			if c.selected {
-				a.rounded(dc, check, a.p.accent, a.p.accent, 4)
-				a.text(dc, check, "\ue73e", iconFont, a.p.onAccent, dtCenter)
-			} else {
-				a.rounded(dc, check, a.p.surface, a.p.muted, 4)
-			}
-			r.L = check.R + pad
-			align = dtLeft
-		}
-		a.text(dc, r, c.caption, font, fg, align)
+		return
 	}
-	if d.State&0x10 != 0 && c.kind != nav {
-		f := d.Area
-		f.L += 3
-		f.T += 3
-		f.R -= 3
-		f.B -= 3
-		drawFocusRect.Call(dc, uintptr(unsafe.Pointer(&f)))
+
+	bg, line, fg, font := p.surface, p.line, p.text, bodyFont
+	a.fill(dc, r, p.bg)
+	switch c.kind {
+	case nav:
+		a.fill(dc, r, p.side)
+		bg, line = p.side, p.side
+		if c.selected {
+			bg, line, fg, font = p.tint, p.tint, p.accent, strongFont
+		}
+	case primary:
+		bg, line, fg, font = p.accent, p.accent, p.onAccent, strongFont
+	case inverse:
+		offX, offY := c.area.L-px(left), c.area.T-px(84)
+		a.banner(dc, rect{-offX, -offY, px(a.width-left-margin) - offX, px(156) - offY})
+		bg, line, fg, font = 0xffffff, 0xffffff, 0x0049ba, strongFont
+	case danger:
+		fg = p.alert
+	case toggle:
+		bg, line = p.bg, p.bg
+	case choice:
+		if c.selected {
+			bg, line, fg, font = p.accent, p.accent, p.onAccent, strongFont
+		}
 	}
+	switch {
+	case disabled:
+		fg, bg, line = p.muted, p.subtle, p.subtle
+	case pressed:
+		bg, line, fg = p.tint, p.accent, p.accent
+		if c.kind == primary || c.kind == choice && c.selected {
+			bg, line, fg = p.pressed, p.pressed, p.onAccent
+		}
+	case d.State&0x40 != 0 && !c.selected && c.kind != primary:
+		bg, line = p.tint, p.tint
+	}
+	if focused {
+		ring := p.accent
+		if c.kind == inverse {
+			ring = 0xffffff
+		}
+		a.rounded(dc, r, ring, ring, 10)
+		r = inset(r, px(2))
+		line = p.surface
+	}
+	a.rounded(dc, r, bg, line, 9)
+	r = d.Area
+	align := uintptr(dtCenter)
+	switch c.kind {
+	case nav:
+		if c.selected {
+			a.rail(dc, r, 5)
+		}
+		icon := r
+		icon.L += px(18)
+		icon.R = icon.L + px(22)
+		a.text(dc, icon, c.icon, iconFont, fg, dtCenter)
+		r.L = icon.R + px(14)
+		r.R -= px(6)
+		align = dtLeft
+	case toggle:
+		// A switch with a moving thumb differentiates on/off without colour.
+		y, x := (r.T+r.B)/2, r.L+px(4)
+		track := rect{x, y - px(10), x + px(36), y + px(10)}
+		trackColor := p.inactive
+		if c.selected {
+			trackColor = p.accent
+		}
+		a.rounded(dc, track, trackColor, trackColor, 10)
+		x += px(3)
+		if c.selected {
+			x += px(16)
+		}
+		knob := uintptr(0xffffff)
+		if a.dark && c.selected {
+			knob = p.onAccent
+		}
+		a.rounded(dc, rect{x, y - px(7), x + px(14), y + px(7)}, knob, knob, 7)
+		r.L = track.R + px(12)
+		align = dtLeft
+	case choice:
+		if c.selected {
+			check := r
+			check.L += px(10)
+			check.R = check.L + px(20)
+			a.text(dc, check, "\ue73e", iconFont, fg, dtCenter)
+			r.L += px(18)
+		}
+	}
+	a.text(dc, r, c.caption, font, fg, align)
 }

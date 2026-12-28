@@ -74,10 +74,9 @@ const (
 	TrayFailed
 	Paused
 	StartupFailed
-	HotkeyFailed
 )
 
-var labels = [...]string{"invalid settings", "invalid history", "write failed", "toast unavailable", "tray unavailable", "retries exhausted", "startup registration failed", "hotkey unavailable"}
+var labels = [...]string{"invalid settings", "invalid history", "write failed", "toast unavailable", "tray unavailable", "retries exhausted", "startup registration failed"}
 
 type Logger struct {
 	Dir string
