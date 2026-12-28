@@ -1,9 +1,10 @@
 package clipboard
 
 import (
-	"golang.org/x/sys/windows"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 var (
@@ -59,14 +60,20 @@ func Copy(hwnd uintptr, code string) (uint32, bool) {
 	if !acquire(hwnd) {
 		return 0, false
 	}
-	defer closeClip.Call()
 	if ok, _, _ := empty.Call(); ok == 0 {
+		closeClip.Call()
 		return 0, false
 	}
-	if ok, _, _ := set.Call(13, mem); ok == 0 {
+	if ok, _, _ := set.Call(13, mem); ok == 0 { // CF_UNICODETEXT
+		closeClip.Call()
 		return 0, false
-	} // CF_UNICODETEXT
+	}
 	mem = 0 // ownership transferred to Windows
+	// Closing publishes synthesized formats and can advance the sequence.
+	// Capture the committed generation, not the one observed during the write.
+	if ok, _, _ := closeClip.Call(); ok == 0 {
+		return 0, false
+	}
 	seq, _, _ := sequence.Call()
 	return uint32(seq), true
 }

@@ -195,12 +195,16 @@ func TestHostedClipboard(t *testing.T) {
 		t.Fatal("clipboard sequence did not change")
 	}
 	available := user32.NewProc("IsClipboardFormatAvailable")
+	generation := user32.NewProc("GetClipboardSequenceNumber")
+	owner := user32.NewProc("GetClipboardOwner")
 	clipboard.Clear(a.hwnd, one)
 	if ok, _, _ := available.Call(13); ok == 0 {
 		t.Fatal("stale timer erased new code")
 	}
 	clipboard.Clear(a.hwnd, two)
 	if ok, _, _ := available.Call(13); ok != 0 {
-		t.Fatal("code not cleared")
+		current, _, _ := generation.Call()
+		windowOwner, _, _ := owner.Call()
+		t.Fatalf("code not cleared: same generation=%t same owner=%t", uint32(current) == two, windowOwner == a.hwnd)
 	}
 }
