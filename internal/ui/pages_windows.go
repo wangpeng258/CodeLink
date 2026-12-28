@@ -324,23 +324,23 @@ func (a *window) aboutPage() {
 	a.note(x, 232, w, 26, a.t["updates"], strongFont, p.text, dtLeft)
 	a.note(x, 264, w, 25, a.t["update_note"], smallFont, p.muted, dtLeft)
 	u := a.updates
-	status := a.t[u.key]
-	if u.key == "" {
-		status = a.t["check_hint"]
-	}
-	if u.release.Tag != "" {
-		status += "   " + u.release.Tag
-	}
+	status := a.updateStatus()
 	color := p.accent
 	if strings.HasSuffix(u.key, "_error") {
 		color = p.alert
 	}
 	a.note(x, 306, w, 28, status, bodyFont, color, dtLeft)
 	a.btn(idCheck, primary, "check", x, 350, 138)
-	a.btn(idInstall, button, "install", x+150, 350, 178)
+	install := "install"
+	if u.key == "downloading" {
+		install = "cancel_download"
+	} else if u.release.CanInstall() && strings.HasSuffix(u.key, "_error") && u.key != "install_error" {
+		install = "retry_download"
+	}
+	a.btn(idInstall, button, install, x+150, 350, 178)
 	a.btn(idRelease, button, "releases", x+340, 350, 150)
 	enableWindow.Call(a.hw(idCheck), flag(!u.busy && u.ready == nil))
-	enableWindow.Call(a.hw(idInstall), flag(!u.busy && u.release.CanInstall()))
+	enableWindow.Call(a.hw(idInstall), flag(u.key == "downloading" || !u.busy && u.release.CanInstall()))
 	a.panel(x, 420, w, 1, p.line, p.line, 0)
 	a.note(x, 446, w, 28, a.t["feedback"], strongFont, p.text, dtLeft)
 	a.note(x, 478, w, 26, a.t["project_note"], bodyFont, p.muted, dtLeft)

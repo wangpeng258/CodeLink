@@ -1,11 +1,13 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -389,6 +391,34 @@ func TestUpdateDeferralAndCancellation(t *testing.T) {
 	}
 	defer func() { destroyWindow.Call(a.hwnd); a.dropTheme(); active = nil }()
 	a.change(pageAbout)
+	request, cancel := context.WithCancel(a.ctx)
+	defer cancel()
+	a.updates = updateState{generation: 7, busy: true, key: "downloading", cancel: cancel, release: app.Release{Tag: "v1.4.0"}}
+	a.showUpdate(updateResult{generation: 7, progress: &app.Progress{Received: 4 << 20, Total: 8 << 20, Attempt: 2}})
+	if !strings.Contains(a.updateStatus(), "50%") || a.controls[idInstall].caption != a.t["cancel_download"] || request.Err() != nil {
+		t.Fatal("progress canceled or did not render")
+	}
+	a.command(idInstall, 0)
+	a.showUpdate(updateResult{generation: 7, download: true, manual: true, pkg: &app.Package{}})
+	if request.Err() == nil || a.updates.ready != nil || a.updates.key != "download_cancelled" || a.updates.busy {
+		t.Fatal("canceled download reactivated")
+	}
+	for _, tc := range []struct {
+		reason error
+		key    string
+	}{
+		{context.DeadlineExceeded, "timeout_error"}, {app.ErrNetwork, "download_error"}, {app.ErrSize, "size_error"},
+		{app.ErrChecksum, "checksum_error"}, {app.ErrProgram, "program_error"}, {app.ErrRedirect, "redirect_error"},
+	} {
+		key, detail := downloadFailure(&app.DownloadError{Err: tc.reason, File: "fixture.exe"})
+		if key != tc.key || detail != "EXE" || a.t[key] == "" {
+			t.Fatal("wrong diagnostic", key, detail)
+		}
+	}
+	key, detail := downloadFailure(&app.DownloadError{File: "SHA256SUMS.txt", Err: app.ErrHTTP, Status: 503})
+	if key != "http_error" || !strings.Contains(detail, "HTTP 503") || !strings.Contains(detail, "SHA256SUMS.txt") {
+		t.Fatal(key, detail)
+	}
 	// Empty placeholder only. No release request or executable installation.
 	pkg := &app.Package{}
 	a.updates.ready = pkg

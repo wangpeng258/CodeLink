@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/wangpeng258/CodeLink/internal/app"
 	"github.com/wangpeng258/CodeLink/internal/clipboard"
@@ -9,6 +11,8 @@ import (
 
 type updateState struct {
 	generation int
+	detail     string
+	progress   app.Progress
 	key        string
 	busy       bool
 	release    app.Release
@@ -18,6 +22,7 @@ type updateState struct {
 type updateResult struct {
 	generation       int
 	manual, download bool
+	progress         *app.Progress
 	release          app.Release
 	pkg              *app.Package
 	err              error
@@ -57,19 +62,101 @@ func (a *window) downloadUpdate(manual bool) {
 	}
 	u.busy = true
 	u.key = "downloading"
+	u.progress = app.Progress{}
+	u.detail = ""
 	u.generation++
 	var ctx context.Context
 	ctx, u.cancel = context.WithCancel(a.ctx)
 	result := updateResult{generation: u.generation, manual: manual, download: true, release: u.release}
 	a.layout()
 	a.workers.Go(func() {
-		result.pkg, result.err = result.release.Download(ctx)
+		result.pkg, result.err = result.release.Download(ctx, func(p app.Progress) {
+			a.queue(ctx, delivery{update: &updateResult{generation: result.generation, progress: &p}})
+		})
 		a.queue(ctx, delivery{update: &result})
 	})
 }
+func (a *window) cancelDownload() {
+	u := &a.updates
+	if !u.busy || u.key != "downloading" {
+		return
+	}
+	if u.cancel != nil {
+		u.cancel()
+	}
+	// A queued success from the abandoned request must never install.
+	*u = updateState{generation: u.generation + 1, key: "download_cancelled", release: u.release}
+	a.layout()
+}
+
+func downloadFailure(err error) (string, string) {
+	var failure *app.DownloadError
+	detail := ""
+	if errors.As(err, &failure) {
+		detail = "EXE"
+		if failure.File == "SHA256SUMS.txt" {
+			detail = failure.File
+		}
+		if failure.Status != 0 {
+			detail += fmt.Sprintf(" · HTTP %d", failure.Status)
+		}
+	}
+	key := "download_error"
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		key = "timeout_error"
+	case errors.Is(err, app.ErrHTTP):
+		key = "http_error"
+	case errors.Is(err, app.ErrChecksum):
+		key = "checksum_error"
+	case errors.Is(err, app.ErrSize):
+		key = "size_error"
+	case errors.Is(err, app.ErrProgram):
+		key = "program_error"
+	case errors.Is(err, app.ErrRedirect):
+		key = "redirect_error"
+	}
+	return key, detail
+}
+
+func (a *window) updateStatus() string {
+	u := &a.updates
+	if u.key == "" {
+		return a.t["check_hint"]
+	}
+	status := a.t[u.key]
+	if u.key == "downloading" && u.progress.Total > 0 {
+		p := u.progress
+		if p.Manifest {
+			status = a.t["fetch_manifest"]
+		} else {
+			status += fmt.Sprintf("   %d%%    %.1f / %.1f MiB", p.Received*100/p.Total, float64(p.Received)/(1<<20), float64(p.Total)/(1<<20))
+		}
+		if p.Attempt > 1 {
+			status += fmt.Sprintf("   "+a.t["try_number"], p.Attempt)
+		}
+	}
+	if u.detail != "" {
+		status += "   " + u.detail
+	}
+	if u.release.Tag != "" {
+		status += "   " + u.release.Tag
+	}
+	return status
+}
+
 func (a *window) showUpdate(d updateResult) {
 	u := &a.updates
 	if u.generation != d.generation {
+		return
+	}
+	if d.progress != nil {
+		if u.busy && u.key == "downloading" {
+			u.progress = *d.progress
+			if a.page == pageAbout {
+				a.layout()
+			}
+		}
 		return
 	}
 	if u.cancel != nil {
@@ -82,19 +169,21 @@ func (a *window) showUpdate(d updateResult) {
 	case d.err != nil:
 		u.key = "update_error"
 		if d.download {
-			u.key = "download_error"
+			u.key, u.detail = downloadFailure(d.err)
 			if !d.manual {
-				a.alert("CodeLink", a.t[u.key])
+				a.alert("CodeLink", a.updateStatus())
 			}
 		}
 	case d.download:
 		u.ready = d.pkg
 		u.key = "update_ready"
-		if d.manual {
+		if d.manual && !a.dirty {
 			a.installUpdate(true)
 			return
 		}
-		if a.autoRestart() {
+		if d.manual {
+			u.key = "ready_manual"
+		} else if a.autoRestart() {
 			return
 		}
 		a.alert("CodeLink", a.t[u.key])

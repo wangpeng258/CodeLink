@@ -156,6 +156,10 @@ func (a *window) command(id, code int) {
 	case idCheck:
 		a.checkUpdate(false)
 	case idInstall:
+		if a.updates.key == "downloading" {
+			a.cancelDownload()
+			return
+		}
 		if !a.updates.busy && a.updates.release.CanInstall() && a.ask("install_confirm") {
 			if a.updates.ready != nil {
 				a.installUpdate(true)

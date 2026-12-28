@@ -93,23 +93,23 @@ func TestUpdateRejectsCorruption(t *testing.T) {
 	arch := "amd64"
 	r, files := fixture(t, arch, []byte("not an exe"))
 	c := fakeGitHub(t, files)
-	if _, err := r.download(t.Context(), c, arch); err == nil {
+	if _, err := r.download(t.Context(), c, arch, nil); err == nil {
 		t.Fatal("not a PE image")
 	}
 	base := Releases + "/download/" + r.Tag + "/"
 	files[base+r.program.Name] = []byte("corrupted!")
-	if _, err := r.get(context.Background(), c, r.program); err == nil {
+	if _, err := r.get(context.Background(), c, r.program, nil); err == nil {
 		t.Fatal("digest mismatch accepted")
 	}
 	files[base+r.program.Name] = bytes.Repeat([]byte("X"), 200)
-	if _, err := r.get(t.Context(), c, r.program); err == nil {
+	if _, err := r.get(t.Context(), c, r.program, nil); err == nil {
 		t.Fatal("incorrect size accepted")
 	}
 	bad := []byte(strings.Repeat("0", 64) + "  " + r.program.Name)
 	r.sums = assetFor(sumsName, bad)
 	files[base+sumsName] = bad
 	delete(files, base+r.program.Name)
-	if _, err := r.download(t.Context(), c, arch); err == nil {
+	if _, err := r.download(t.Context(), c, arch, nil); err == nil {
 		t.Fatal("checksum disagreement accepted")
 	}
 }

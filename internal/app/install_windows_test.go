@@ -22,7 +22,7 @@ func TestAssembledUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, files := fixture(t, arch, data)
-	pkg, err := r.download(t.Context(), fakeGitHub(t, files), arch)
+	pkg, err := r.download(t.Context(), fakeGitHub(t, files), arch, nil)
 	if err != nil {
 		t.Fatal("freshly built release rejected", err)
 	}

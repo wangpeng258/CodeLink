@@ -18,10 +18,11 @@ import (
 )
 
 const (
-	Version     = "1.4.0"
+	Version     = "1.4.1"
 	Project     = "https://github.com/wangpeng258/CodeLink"
 	Releases    = Project + "/releases"
-	latest      = "https://api.github.com/repos/wangpeng258/CodeLink/releases/latest"
+	releaseAPI  = "https://api.github.com/repos/wangpeng258/CodeLink/releases"
+	latest      = releaseAPI + "/latest"
 	commandPath = "github.com/wangpeng258/CodeLink/cmd/codelink"
 	maxDownload = 48 << 20
 	sumsName    = "SHA256SUMS.txt"
@@ -33,6 +34,7 @@ var (
 )
 
 type asset struct {
+	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	State  string `json:"state"`
@@ -151,27 +153,6 @@ func redirect(req *http.Request, via []*http.Request) error {
 	}
 }
 func digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
-func (r Release) get(ctx context.Context, c *http.Client, a asset) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, Releases+"/download/"+r.Tag+"/"+a.Name, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "CodeLink/"+Version)
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > a.Size {
-		return nil, errIntegrity
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, a.Size+1))
-	if err != nil || int64(len(b)) != a.Size || "sha256:"+digest(b) != a.Digest {
-		return nil, errIntegrity
-	}
-	return b, nil
-}
 
 // Package is opaque to the UI. It can only install the exact bytes checked here.
 type Package struct {
@@ -179,16 +160,18 @@ type Package struct {
 	tag, hash string
 }
 
-func (r Release) Download(ctx context.Context) (*Package, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+func (r Release) Download(ctx context.Context, progress func(Progress)) (*Package, error) {
+	// Slow links can keep making progress for longer than three minutes.
+	// Each individual request also has an inactivity watchdog.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	return r.download(ctx, &http.Client{CheckRedirect: redirect}, runtime.GOARCH)
+	return r.download(ctx, &http.Client{CheckRedirect: redirect}, runtime.GOARCH, progress)
 }
-func (r Release) download(ctx context.Context, client *http.Client, arch string) (*Package, error) {
+func (r Release) download(ctx context.Context, client *http.Client, arch string, progress func(Progress)) (*Package, error) {
 	if !r.CanInstall() {
 		return nil, errIntegrity
 	}
-	list, err := r.get(ctx, client, r.sums)
+	list, err := r.get(ctx, client, r.sums, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -198,20 +181,20 @@ func (r Release) download(ctx context.Context, client *http.Client, arch string)
 		f := strings.Fields(line)
 		if len(f) == 2 && f[1] == r.program.Name {
 			if f[0] != hash {
-				return nil, errIntegrity
+				return nil, &DownloadError{File: sumsName, Err: ErrChecksum}
 			}
 			matches++
 		}
 	}
 	if matches != 1 {
-		return nil, errIntegrity
+		return nil, &DownloadError{File: sumsName, Err: ErrChecksum}
 	}
-	data, err := r.get(ctx, client, r.program)
+	data, err := r.get(ctx, client, r.program, progress)
 	if err != nil {
 		return nil, err
 	}
 	if !validImage(data, arch, r.Tag) {
-		return nil, errIntegrity
+		return nil, &DownloadError{File: r.program.Name, Err: ErrProgram}
 	}
 	return &Package{image: data, tag: r.Tag, hash: hash}, nil
 }

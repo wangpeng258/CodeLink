@@ -4,7 +4,7 @@
 
 **手机收到验证码，电脑直接粘贴。** iPhone 的快捷指令把含「码」的整条短信发到你指定的 ntfy 频道（Topic）。CodeLink 在 Windows 上实时接收，提取并复制验证码。你可以在电脑上核对短信原文。
 
-简体中文 · [English](README.en.md) · [下载正式版](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.0 构建](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [常见问题](#常见问题)
+简体中文 · [English](README.en.md) · [下载正式版](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.1 构建](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [常见问题](#常见问题)
 
 ![码达主界面，点击最近短信可查看原文。图中为模拟数据](docs/home.png)
 
@@ -12,7 +12,7 @@
 
 1. 在 [Releases](https://github.com/wangpeng258/CodeLink/releases/latest) 的 **Assets** 下下载一个 EXE。大多数 Intel、AMD 电脑选 `windows-amd64.exe`，Windows ARM 电脑选 `windows-arm64.exe`。不确定时看 **Windows 设置 → 系统 → 系统信息（关于）→ 系统类型**。
 2. 把 EXE 放进自己可写的固定文件夹，双击打开。首次运行会进入 **订阅管理**。
-3. 如果正式版尚未包含 1.4.0，可登录 GitHub，进入 [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) 最近一次成功构建，在 **Artifacts** 下载对应架构并解压。
+3. 如果正式版尚未包含 1.4.1，可登录 GitHub，进入 [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) 最近一次成功构建，在 **Artifacts** 下载对应架构并解压。
 
 ## 第二步　让电脑连接 ntfy
 
@@ -87,6 +87,14 @@
 ![外观、语言、历史保留和更新选项](docs/preferences.png)
 
 </details>
+
+## 更新下载中断怎么办
+
+**旧版提示「下载或校验失败」时**，可以从 [Releases](https://github.com/wangpeng258/CodeLink/releases/latest) 手动下载对应架构的新版。退出托盘中的 CodeLink，备份旧 EXE，把新版放在原目录并沿用原文件名，然后启动。配置和历史在 `%APPDATA%\CodeLink`，无需删除。已开启开机启动的用户也建议保留原路径。
+
+从 1.4.1 起，「关于与更新」显示下载百分比和已接收大小。网络中断时，程序尝试从断点继续，备用地址也只使用 GitHub 官方服务。点击「取消下载」会丢弃本次下载进度。再次下载时会重新开始。
+
+如果出现 **SHA-256 校验失败** 或 **架构、版本不符**，请保留当前版本。核对发布页的 `SHA256SUMS.txt` 和实际文件摘要，发现不一致时停止安装。可在下载目录运行 `Get-FileHash -Algorithm SHA256 .\CodeLink-*.exe`。
 
 ## 常见问题
 

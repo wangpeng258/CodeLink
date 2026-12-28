@@ -4,7 +4,7 @@
 
 **Receive a code on your iPhone and paste it on Windows.** An iOS shortcut sends each matching message in full to your private ntfy channel (topic). CodeLink listens on your PC, extracts the code and copies it. Select a message to read the original.
 
-[简体中文](README.md) · English · [Download](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.0 builds](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [Troubleshooting](#troubleshooting)
+[简体中文](README.md) · English · [Download](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.1 builds](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [Troubleshooting](#troubleshooting)
 
 ![CodeLink in dark mode showing fictional messages and a six-digit code](docs/home-en.png)
 
@@ -12,7 +12,7 @@
 
 1. Under **Assets** on the [latest release](https://github.com/wangpeng258/CodeLink/releases/latest), choose a file ending in `windows-amd64.exe` for Intel/AMD PCs or `windows-arm64.exe` for Windows on ARM. To check, open **Windows Settings → System → About → System type**.
 2. Put the EXE in a permanent folder you can write to and double-click it. To switch from Simplified Chinese, select **偏好设置 → English → 保存**, then open **Subscriptions**.
-3. If 1.4.0 is not yet available on Releases, sign in to GitHub, open a successful [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) run and unzip the matching download from **Artifacts**.
+3. If 1.4.1 is not yet available on Releases, sign in to GitHub, open a successful [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) run and unzip the matching download from **Artifacts**.
 
 ## 2. Connect your PC to ntfy
 
@@ -85,6 +85,14 @@ Try adding `login` to **Skip matches** while the sample reads `[Example] Your lo
 ![Theme, language, history and update controls](docs/preferences-en.png)
 
 </details>
+
+## Interrupted updates
+
+If an older client reports “Download or verification failed”, get the matching EXE from [Releases](https://github.com/wangpeng258/CodeLink/releases/latest). Quit CodeLink from the tray, back up the old EXE, then place the new EXE at the same path with the original filename and start it. This keeps the startup path valid. Leave `%APPDATA%\CodeLink` intact to preserve settings and history.
+
+Starting in 1.4.1, **About** shows download progress. The updater can resume interrupted transfers during the same download using official GitHub endpoints. Canceling discards the partial transfer.
+
+If the SHA-256, architecture or version check fails, stay on the current version. Compare `Get-FileHash -Algorithm SHA256 .\CodeLink-*.exe` in PowerShell with the Release’s `SHA256SUMS.txt`. Stop if the digests differ.
 
 ## Troubleshooting
 
