@@ -4,7 +4,7 @@
 
 **手机收到验证码，电脑直接粘贴。** iPhone 的快捷指令把含「码」的整条短信发到你指定的 ntfy 频道（Topic）。CodeLink 在 Windows 上实时接收，提取并复制验证码。你可以在电脑上核对短信原文。
 
-简体中文 · [English](README.en.md) · [下载正式版](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.1 构建](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [常见问题](#常见问题)
+简体中文 · [English](README.en.md) · [下载正式版](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.2 构建](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [常见问题](#常见问题)
 
 ![码达主界面，点击最近短信可查看原文。图中为模拟数据](docs/home.png)
 
@@ -12,7 +12,7 @@
 
 1. 在 [Releases](https://github.com/wangpeng258/CodeLink/releases/latest) 的 **Assets** 下下载一个 EXE。大多数 Intel、AMD 电脑选 `windows-amd64.exe`，Windows ARM 电脑选 `windows-arm64.exe`。不确定时看 **Windows 设置 → 系统 → 系统信息（关于）→ 系统类型**。
 2. 把 EXE 放进自己可写的固定文件夹，双击打开。首次运行会进入 **订阅管理**。
-3. 如果正式版尚未包含 1.4.1，可登录 GitHub，进入 [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) 最近一次成功构建，在 **Artifacts** 下载对应架构并解压。
+3. 如果正式版尚未包含 1.4.2，可登录 GitHub，进入 [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) 最近一次成功构建，在 **Artifacts** 下载对应架构并解压。
 
 ## 第二步　让电脑连接 ntfy
 
@@ -76,7 +76,7 @@
 ## 日常使用
 
 - **重新复制**　点击首页「复制验证码」，或双击带验证码的历史记录。可按原文、来源、验证码或日期搜索。
-- **外观**　在「偏好设置」选择 **自动、浅色、深色**。默认自动跟随 Windows 应用模式，选好后点 **保存**。
+- **外观和语言**　在「偏好设置」中，勾选标记表示当前选择。外观默认跟随 Windows，也可以点「浅色」或「深色」即时预览。界面语言可选简体中文、English 或繁體中文。点击 **保存** 应用设置，点击 **取消** 恢复原设置。
 - **后台运行**　关闭或最小化窗口后，程序会隐藏到系统托盘。右键托盘图标可以暂停、重连或退出。希望登录后自动接收，可开启「开机自动启动」。
 - **隐私**　默认加密保留最近 50 条记录。把保存数量设为 `0` 并保存会清空并停用历史。Windows 剪贴板历史、云同步和通知中心可能另有副本。可开启定时清空剪贴板。
 - **更新**　在「关于与更新」点击「检查更新」。也可在「偏好设置」开启每日检查和自动安装。两项默认关闭。自动安装会等待窗口隐藏到托盘后重启，只跟踪正式 Release。

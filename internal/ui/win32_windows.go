@@ -78,6 +78,7 @@ var (
 	selectObject                  = gdi32.NewProc("SelectObject")
 	deleteDC                      = gdi32.NewProc("DeleteDC")
 	bitBlt                        = gdi32.NewProc("BitBlt")
+	setDIBitsToDevice             = gdi32.NewProc("SetDIBitsToDevice")
 	roundRect                     = gdi32.NewProc("RoundRect")
 	createPen                     = gdi32.NewProc("CreatePen")
 	dwmapi                        = windows.NewLazySystemDLL("dwmapi.dll")

@@ -15,8 +15,6 @@ import (
 	"github.com/wangpeng258/CodeLink/internal/verification"
 )
 
-func (a *window) warn(key string)     { box(a.hwnd, a.t[key], 0x30) }
-func (a *window) ask(key string) bool { return box(a.hwnd, a.t[key], 0x134) == 6 }
 func (a *window) feedbackFor(key string, bad bool) {
 	a.feedback = a.t[key]
 	a.feedbackColor = a.p.accent
@@ -26,6 +24,18 @@ func (a *window) feedbackFor(key string, bad bool) {
 	setTimer.Call(a.hwnd, timerFeedback, 3000, 0)
 	a.layout()
 }
+
+// Changing a choice never moves its caption, its neighbours or the caret
+// in a partially edited field. A palette change still repaints the window.
+func (a *window) selectChoice(first, count, id int) {
+	for i := first; i < first+count; i++ {
+		if c := a.controls[i]; c != nil && c.selected != (i == id) {
+			c.selected = i == id
+			invalid(c.hwnd)
+		}
+	}
+}
+
 func (a *window) command(id, code int) {
 	if a.layoutBusy {
 		return
@@ -50,7 +60,7 @@ func (a *window) command(id, code int) {
 		if idx < 0 {
 			return
 		}
-		if a.page == pageSources && code == 1 && idx < len(a.cfg.Sources()) {
+		if a.page == pageSources && code == 1 && idx != a.sourceIndex && idx < len(a.cfg.Sources()) {
 			a.sourceIndex = idx
 			a.feedback = ""
 			a.change(pageSources)
@@ -75,13 +85,20 @@ func (a *window) command(id, code int) {
 	if code != 0 {
 		return
 	}
-	a.feedback = ""
 	if id >= pageHome && id <= pageAbout {
+		if id == a.page {
+			return
+		}
+		a.feedback = ""
 		if id == pageSources && a.sourceIndex < 0 && a.cfg.Topic != "" {
 			a.sourceIndex = 0
 		}
 		a.change(id)
 		return
+	}
+	if a.feedback != "" {
+		a.feedback = ""
+		a.layout()
 	}
 	if c := a.controls[id]; c != nil && c.kind == toggle {
 		a.dirty = true
@@ -98,16 +115,20 @@ func (a *window) command(id, code int) {
 		return
 	}
 	if id >= idTheme && id < idTheme+len(themes) {
-		a.dirty = true
-		a.theme = themes[id-idTheme]
-		a.refreshTheme()
-		a.layout()
+		if a.theme != themes[id-idTheme] {
+			a.dirty = true
+			a.theme = themes[id-idTheme]
+			a.selectChoice(idTheme, len(themes), id)
+			a.refreshTheme()
+		}
 		return
 	}
 	if id >= idLang && id < idLang+len(i18n.Languages) {
-		a.dirty = true
-		a.lang = i18n.Languages[id-idLang]
-		a.layout()
+		if a.lang != i18n.Languages[id-idLang] {
+			a.dirty = true
+			a.lang = i18n.Languages[id-idLang]
+			a.selectChoice(idLang, len(i18n.Languages), id)
+		}
 		return
 	}
 	switch id {
@@ -121,7 +142,7 @@ func (a *window) command(id, code int) {
 	case idCopyRow:
 		a.copyRow()
 	case idClear:
-		if a.ask("clear_confirm") {
+		if a.ask("clear") {
 			if err := a.history.Clear(); err != nil {
 				a.warn("storage_error")
 				return
@@ -137,7 +158,7 @@ func (a *window) command(id, code int) {
 		a.restart()
 	case idRemove:
 		sources := a.cfg.Sources()
-		if i := a.sourceIndex; i >= 0 && i < len(sources) && a.ask("remove_confirm") {
+		if i := a.sourceIndex; i >= 0 && i < len(sources) && a.ask("remove") {
 			c := a.cfg
 			c.SetSources(slices.Delete(sources, i, i+1))
 			if a.commit(c) {
@@ -160,7 +181,7 @@ func (a *window) command(id, code int) {
 			a.cancelDownload()
 			return
 		}
-		if !a.updates.busy && a.updates.release.CanInstall() && a.ask("install_confirm") {
+		if !a.updates.busy && a.updates.release.CanInstall() && a.ask("install") {
 			if a.updates.ready != nil {
 				a.installUpdate(true)
 			} else {
@@ -285,8 +306,6 @@ func (a *window) commit(c config.Config) bool {
 	a.receiver.Parser, _ = c.Rules.Compile()
 	if c.Language != old.Language {
 		a.t = i18n.Load(c.Language)
-		a.dropTheme()
-		a.newTheme()
 	}
 	if !config.SameConnections(c.Sources(), old.Sources()) || c.Heartbeat != old.Heartbeat || c.Retry != old.Retry || c.MaxRetries != old.MaxRetries {
 		a.paused = false

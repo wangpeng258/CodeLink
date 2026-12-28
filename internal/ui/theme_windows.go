@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"strings"
 	"unsafe"
 
 	"github.com/wangpeng258/CodeLink/internal/config"
@@ -68,10 +67,15 @@ func (a *window) refreshTheme() {
 
 func (a *window) applyColors(useDark bool) {
 	a.dark = useDark
+	clear(a.switches)
 	a.p = colors(useDark)
+	setCaptionTheme(a.hwnd, useDark)
+}
+
+func setCaptionTheme(hwnd uintptr, useDark bool) {
 	dark := uint32(flag(useDark))
-	if hr, _, _ := dwmSetWindowAttribute.Call(a.hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4); int32(hr) < 0 {
-		dwmSetWindowAttribute.Call(a.hwnd, 19, uintptr(unsafe.Pointer(&dark)), 4)
+	if hr, _, _ := dwmSetWindowAttribute.Call(hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4); int32(hr) < 0 {
+		dwmSetWindowAttribute.Call(hwnd, 19, uintptr(unsafe.Pointer(&dark)), 4)
 	}
 }
 
@@ -83,7 +87,7 @@ const (
 	smallFont
 	brandFont
 	iconFont
-	checkFont
+	fontCount
 )
 
 type fontSpec struct {
@@ -108,22 +112,18 @@ func (a *window) area(x, y, w, h int) rect {
 }
 func (a *window) newTheme() {
 	a.applyColors(wantsDark(a.theme))
-	name := "Segoe UI"
-	if strings.HasPrefix(a.cfg.Language, "zh-") {
-		name = "Microsoft YaHei UI"
-		if a.cfg.Language == "zh-TW" {
-			name = "Microsoft JhengHei UI"
-		}
-	}
+	// Keep Chinese text on one face, including mixed-language choices and SMS.
+	const name = "Microsoft YaHei UI"
 	specs := []fontSpec{
 		{name, 16, 400}, {name, 16, 600}, {name, 27, 600}, {"Consolas", 56, 700},
-		{name, 14, 400}, {"Segoe UI", 23, 700}, {"Segoe MDL2 Assets", 18, 400}, {"Segoe UI", 16, 600},
+		{name, 14, 400}, {"Segoe UI", 23, 700}, {"Segoe MDL2 Assets", 18, 400},
 	}
 	for i, s := range specs {
 		a.fonts[i], _, _ = createFont.Call(n(-a.px(s.size)), 0, 0, 0, n(s.weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide(s.face))))
 	}
 	a.brushes = map[uintptr]uintptr{}
 	a.pens = map[uintptr]uintptr{}
+	a.switches = make(map[switchStyle][]uint32)
 }
 func (a *window) dropTheme() {
 	for _, obj := range a.fonts {
@@ -182,14 +182,35 @@ func (a *window) paint() {
 	}
 	var client rect
 	getClientRect.Call(a.hwnd, uintptr(unsafe.Pointer(&client)))
+	bufferedPaint(dest, client, a.drawSurface)
+}
+
+// Render one complete frame for both the page and owner-drawn controls.
+// Client and list item coordinates may have different origins.
+func bufferedPaint(dest uintptr, area rect, render func(uintptr, rect)) {
+	w, h := area.R-area.L, area.B-area.T
+	if w <= 0 || h <= 0 {
+		return
+	}
 	dc, _, _ := createCompatibleDC.Call(dest)
-	bmp, _, _ := createCompatibleBitmap.Call(dest, uintptr(client.R), uintptr(client.B))
-	old, _, _ := selectObject.Call(dc, bmp)
-	a.drawSurface(dc, client)
-	bitBlt.Call(dest, 0, 0, uintptr(client.R), uintptr(client.B), dc, 0, 0, 0x00cc0020)
-	selectObject.Call(dc, old)
-	deleteObject.Call(bmp)
-	deleteDC.Call(dc)
+	if dc != 0 {
+		defer deleteDC.Call(dc)
+		bmp, _, _ := createCompatibleBitmap.Call(dest, uintptr(w), uintptr(h))
+		if bmp != 0 {
+			defer deleteObject.Call(bmp)
+			old, _, _ := selectObject.Call(dc, bmp)
+			if old != 0 {
+				defer selectObject.Call(dc, old)
+				render(dc, rect{R: w, B: h})
+				bitBlt.Call(dest, uintptr(area.L), uintptr(area.T), uintptr(w), uintptr(h), dc, 0, 0, 0x00cc0020)
+				return
+			}
+		}
+	}
+	// If the back buffer could not be allocated, still draw the control.
+	saved, _, _ := saveDC.Call(dest)
+	render(dest, area)
+	restoreDC.Call(dest, saved)
 }
 func (a *window) drawSurface(dc uintptr, client rect) {
 	a.fill(dc, client, a.p.bg)
@@ -268,13 +289,19 @@ func (a *window) drawItem(d *drawItem) {
 	if c == nil {
 		return
 	}
-	r, dc, p := d.Area, d.DC, a.p
+	bufferedPaint(d.DC, d.Area, func(dc uintptr, area rect) {
+		a.paintItem(c, area, dc, d.Index, d.State)
+	})
+}
+
+func (a *window) paintItem(c *control, area rect, dc uintptr, index, state uint32) {
+	r, p := area, a.p
 	px := func(i int) int32 { return int32(a.px(i)) }
-	pressed, disabled := d.State&1 != 0, d.State&4 != 0
-	focused := d.State&0x10 != 0 && d.State&0x200 == 0
+	pressed, disabled := state&1 != 0, state&4 != 0
+	focused := state&0x10 != 0 && state&0x200 == 0
 	if c.kind == list {
 		a.fill(dc, r, p.surface)
-		if int(d.Index) >= len(a.rows) {
+		if int(index) >= len(a.rows) {
 			return
 		}
 		if pressed {
@@ -282,16 +309,16 @@ func (a *window) drawItem(d *drawItem) {
 			a.rail(dc, r, 6)
 		}
 		x := r.L + px(16)
-		for i, part := range a.rows[d.Index] {
+		for i, part := range a.rows[index] {
 			edge := x + px(part.width)
 			if part.width <= 0 {
 				edge = r.R - px(16)
 			}
-			fg, font := part.color, part.font
+			fg := part.color
 			if pressed && i == 0 && part.align != dtCenter {
-				fg, font = p.accent, strongFont
+				fg = p.accent
 			}
-			a.text(dc, rect{x, r.T, edge, r.B}, part.s, font, fg, part.align)
+			a.text(dc, rect{x, r.T, edge, r.B}, part.s, part.font, fg, part.align)
 			x = edge + px(12)
 		}
 		return
@@ -304,7 +331,7 @@ func (a *window) drawItem(d *drawItem) {
 		a.fill(dc, r, p.side)
 		bg, line = p.side, p.side
 		if c.selected {
-			bg, line, fg, font = p.tint, p.tint, p.accent, strongFont
+			bg, line, fg = p.tint, p.tint, p.accent
 		}
 	case primary:
 		bg, line, fg, font = p.accent, p.accent, p.onAccent, strongFont
@@ -318,7 +345,7 @@ func (a *window) drawItem(d *drawItem) {
 		bg, line = p.bg, p.bg
 	case choice:
 		if c.selected {
-			bg, line, fg, font = p.accent, p.accent, p.onAccent, strongFont
+			bg, line, fg = p.accent, p.accent, p.onAccent
 		}
 	}
 	switch {
@@ -329,7 +356,7 @@ func (a *window) drawItem(d *drawItem) {
 		if c.kind == primary || c.kind == choice && c.selected {
 			bg, line, fg = p.pressed, p.pressed, p.onAccent
 		}
-	case d.State&0x40 != 0 && !c.selected && c.kind != primary:
+	case state&0x40 != 0 && !c.selected && c.kind != primary:
 		bg, line = p.tint, p.tint
 	}
 	if focused {
@@ -342,7 +369,7 @@ func (a *window) drawItem(d *drawItem) {
 		line = p.surface
 	}
 	a.rounded(dc, r, bg, line, 9)
-	r = d.Area
+	r = area
 	align := uintptr(dtCenter)
 	switch c.kind {
 	case nav:
@@ -357,33 +384,19 @@ func (a *window) drawItem(d *drawItem) {
 		r.R -= px(6)
 		align = dtLeft
 	case toggle:
-		// A switch with a moving thumb differentiates on/off without colour.
-		y, x := (r.T+r.B)/2, r.L+px(4)
-		track := rect{x, y - px(10), x + px(36), y + px(10)}
-		trackColor := p.inactive
-		if c.selected {
-			trackColor = p.accent
-		}
-		a.rounded(dc, track, trackColor, trackColor, 10)
-		x += px(3)
-		if c.selected {
-			x += px(16)
-		}
-		knob := uintptr(0xffffff)
-		if a.dark && c.selected {
-			knob = p.onAccent
-		}
-		a.rounded(dc, rect{x, y - px(7), x + px(14), y + px(7)}, knob, knob, 7)
-		r.L = track.R + px(12)
+		a.drawSwitch(dc, r, bg, c.selected)
+		r.L += px(52)
 		align = dtLeft
 	case choice:
 		if c.selected {
 			check := r
-			check.L += px(10)
+			check.L += px(8)
 			check.R = check.L + px(20)
 			a.text(dc, check, "\ue73e", iconFont, fg, dtCenter)
-			r.L += px(18)
 		}
+		// Leave identical space on both sides in every state, including focus.
+		r.L += px(28)
+		r.R -= px(28)
 	}
 	a.text(dc, r, c.caption, font, fg, align)
 }

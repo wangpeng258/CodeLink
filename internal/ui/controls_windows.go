@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"unsafe"
 )
@@ -78,7 +79,8 @@ const (
 )
 
 type control struct {
-	hwnd          uintptr
+	hwnd, font    uintptr
+	bounds        rect
 	area          rect
 	kind          int
 	caption, icon string
@@ -126,9 +128,12 @@ func (a *window) add(id, kind int, caption string, x, y, w, h, style int) *contr
 		setText(c.hwnd, caption)
 	}
 	c.kind = kind
-	send(c.hwnd, 0x30, a.fonts[bodyFont], 0)
-	if kind == list {
-		send(c.hwnd, 0x1a0, 0, n(a.px(rowHeight)))
+	if c.font != a.fonts[bodyFont] {
+		c.font = a.fonts[bodyFont]
+		send(c.hwnd, 0x30, c.font, 0)
+		if kind == list {
+			send(c.hwnd, 0x1a0, 0, n(a.px(rowHeight)))
+		}
 	}
 	c.area = a.area(x, y, w, h)
 	if kind == field {
@@ -143,7 +148,11 @@ func (a *window) add(id, kind int, caption string, x, y, w, h, style int) *contr
 		w -= 4
 		h -= 4
 	}
-	moveWindow.Call(c.hwnd, n(a.px(x)), n(a.px(y)), n(a.px(w)), n(a.px(h)), 0)
+	bounds := a.area(x, y, w, h)
+	if c.bounds != bounds {
+		c.bounds = bounds
+		moveWindow.Call(c.hwnd, uintptr(bounds.L), uintptr(bounds.T), uintptr(bounds.R-bounds.L), uintptr(bounds.B-bounds.T), 0)
+	}
 	return c
 }
 func (a *window) btn(id, kind int, key string, x, y, w int) *control {
@@ -192,8 +201,17 @@ func (a *window) table(x, y, w, h int, rows []row, empty string, selected int) {
 	if placeholder {
 		rows = []row{{{a.t[empty], 0, bodyFont, a.p.muted, dtCenter}}}
 	}
-	a.rows = rows
 	hwnd := c.hwnd
+	if !fresh && slices.EqualFunc(a.rows, rows, slices.Equal[row]) {
+		if placeholder {
+			selected = -1
+		}
+		if a.selection() != selected {
+			send(hwnd, lbSetSel, n(selected), 0)
+		}
+		return
+	}
+	a.rows = rows
 	top := send(hwnd, 0x18e, 0, 0)
 	send(hwnd, 0xb, 0, 0)
 	send(hwnd, 0x184, 0, 0)
@@ -218,12 +236,23 @@ func (a *window) table(x, y, w, h int, rows []row, empty string, selected int) {
 }
 func (a *window) change(page int) {
 	a.layoutBusy = true
-	for _, c := range a.controls {
-		destroyWindow.Call(c.hwnd)
+	if a.controls == nil {
+		a.controls = make(map[int]*control)
 	}
-	a.controls = map[int]*control{}
+	// Keep the sidebar and the subscription list in place. Switching a
+	// subscription only needs to replace its editor, not reset the scroll.
+	keepList := page == pageSources && a.page == pageSources && a.selection() == a.sourceIndex
+	for id, c := range a.controls {
+		if c.kind == nav || keepList && c.kind == list {
+			continue
+		}
+		destroyWindow.Call(c.hwnd)
+		delete(a.controls, id)
+	}
 	a.entries = nil
-	a.rows = nil
+	if !keepList {
+		a.rows = nil
+	}
 	a.page = page
 	a.dirty = false
 	a.lang = a.cfg.Language

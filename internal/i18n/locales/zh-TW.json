@@ -54,6 +54,7 @@
   "too_many": "最多同時訂閱 16 個 Topic。",
   "save": "儲存",
   "saved": "已儲存",
+  "ok": "確定",
   "cancel": "取消",
   "allow": "來源白名單",
   "aliases": "來源別名",

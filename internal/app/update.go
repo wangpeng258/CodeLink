@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	Version     = "1.4.1"
+	Version     = "1.4.2"
 	Project     = "https://github.com/wangpeng258/CodeLink"
 	Releases    = Project + "/releases"
 	releaseAPI  = "https://api.github.com/repos/wangpeng258/CodeLink/releases"

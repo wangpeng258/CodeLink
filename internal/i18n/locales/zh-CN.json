@@ -54,6 +54,7 @@
   "too_many": "最多同时订阅 16 个 Topic。",
   "save": "保存",
   "saved": "已保存",
+  "ok": "确定",
   "cancel": "取消",
   "allow": "来源白名单",
   "aliases": "来源别名",

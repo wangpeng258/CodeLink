@@ -4,7 +4,7 @@
 
 **Receive a code on your iPhone and paste it on Windows.** An iOS shortcut sends each matching message in full to your private ntfy channel (topic). CodeLink listens on your PC, extracts the code and copies it. Select a message to read the original.
 
-[简体中文](README.md) · English · [Download](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.1 builds](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [Troubleshooting](#troubleshooting)
+[简体中文](README.md) · English · [Download](https://github.com/wangpeng258/CodeLink/releases/latest) · [1.4.2 builds](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) · [Troubleshooting](#troubleshooting)
 
 ![CodeLink in dark mode showing fictional messages and a six-digit code](docs/home-en.png)
 
@@ -12,7 +12,7 @@
 
 1. Under **Assets** on the [latest release](https://github.com/wangpeng258/CodeLink/releases/latest), choose a file ending in `windows-amd64.exe` for Intel/AMD PCs or `windows-arm64.exe` for Windows on ARM. To check, open **Windows Settings → System → About → System type**.
 2. Put the EXE in a permanent folder you can write to and double-click it. To switch from Simplified Chinese, select **偏好设置 → English → 保存**, then open **Subscriptions**.
-3. If 1.4.1 is not yet available on Releases, sign in to GitHub, open a successful [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) run and unzip the matching download from **Artifacts**.
+3. If 1.4.2 is not yet available on Releases, sign in to GitHub, open a successful [Build CodeLink](https://github.com/wangpeng258/CodeLink/actions/workflows/build.yml) run and unzip the matching download from **Artifacts**.
 
 ## 2. Connect your PC to ntfy
 
@@ -74,7 +74,7 @@ Try adding `login` to **Skip matches** while the sample reads `[Example] Your lo
 ## Everyday use
 
 - **Copy again** with **Copy code** or double-click a row with a code. Search **History** by text, sender, code or date.
-- **Theme** in **Preferences** offers Auto, Light and Dark. Auto follows Windows app mode by default. Choose a mode and save.
+- **Theme and language** are in **Preferences**. A check mark shows your selection. Auto follows Windows by default. Preview Light or Dark immediately, then choose Simplified Chinese, English or Traditional Chinese. Select **Save** to apply your choices or **Cancel** to restore your previous settings.
 - **Run in the background** by minimizing or closing the window. Right-click the tray icon to pause, reconnect or quit. Enable **Start at sign-in** to launch automatically.
 - **History** keeps 50 encrypted records by default. Set the size to `0` and save to erase and disable it. You can also set a clipboard timer. Windows clipboard history, cloud sync and notifications may retain separate copies.
 - **Updates** are available under **About → Check now**. Daily checks and automatic installation are optional and off by default. Auto-install waits for the window to be hidden in the tray and only tracks stable Releases.

@@ -54,7 +54,8 @@ type window struct {
 	labels                                        []label
 	blocks                                        []block
 	rows                                          []row
-	fonts                                         [8]uintptr
+	fonts                                         [fontCount]uintptr
+	switches                                      map[switchStyle][]uint32
 	brushes, pens                                 map[uintptr]uintptr
 	p                                             palette
 }

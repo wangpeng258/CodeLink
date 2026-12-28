@@ -185,6 +185,14 @@ func TestTwoSubscriptionsAndPause(t *testing.T) {
 		a.rows[1][3].s != a.t["waiting_heartbeat"] {
 		t.Fatal("independent heartbeat or title failed", a.rows)
 	}
+	listControl := a.controls[idList]
+	for _, idx := range []int{0, 1} {
+		send(listControl.hwnd, lbSetSel, n(idx), 0)
+		a.command(idList, 1)
+		if a.controls[idList] != listControl || a.value(idTitle) != a.rows[idx][0].s {
+			t.Fatal("selecting a subscription replaced the list or left a stale form")
+		}
+	}
 	old := a.generation
 	first := a.heartbeats[c.Endpoint()]
 	beat := first.Add(5 * time.Minute)
@@ -223,7 +231,7 @@ func TestCompactControlLayout(t *testing.T) {
 	}
 	defer func() { destroyWindow.Call(a.hwnd); a.dropTheme(); active = nil }()
 	a.width, a.height = 824, 625
-	for _, dpi := range []int{96, 144, 192} {
+	for _, dpi := range []int{96, 120, 144, 192} {
 		a.dpi = dpi
 		a.dropTheme()
 		a.newTheme()
@@ -262,8 +270,14 @@ func TestThemeAndLocalRulePreview(t *testing.T) {
 	if !a.checked(idTheme) || a.dark != systemDark() {
 		t.Fatal("automatic theme")
 	}
-	setText(a.hw(idHeartbeat), "35")
-	a.command(idTheme+2, 0)
+	field, sidebar := a.controls[idHeartbeat], a.controls[pageOptions]
+	setText(field.hwnd, "35")
+	for _, id := range []int{pageOptions, idLang + 2, idLang + 1, idLang, idTheme + 1, idTheme + 2} {
+		a.command(id, 0)
+		if !a.checked(id) || a.controls[idHeartbeat] != field || a.controls[pageOptions] != sidebar || a.value(idHeartbeat) != "35" {
+			t.Fatal("selection replaced controls or discarded unsaved input", id)
+		}
+	}
 	if !a.dark || !a.checked(idTheme+2) || a.value(idHeartbeat) != "35" {
 		t.Fatal("dark preview")
 	}
