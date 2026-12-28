@@ -1,0 +1,11 @@
+/dist/
+/bin/
+*.exe
+*.syso
+*.log
+.env*
+config.json*
+history.json*
+.vscode/
+.idea/
+Thumbs.db
